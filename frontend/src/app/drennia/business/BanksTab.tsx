@@ -1,7 +1,8 @@
 'use client';
 import React, { useState, useEffect } from 'react';
 import BankPortal from './BankPortal';
-import { Landmark, ShieldCheck, TrendingUp, ArrowRight, Wallet, Activity, Target, Building2, User, ChevronLeft } from 'lucide-react';
+import LoanSchedule, { BankLoan, fetchMyLoans } from './LoanSchedule';
+import { Landmark, ArrowRight } from 'lucide-react';
 
 const T = {
   bg: '#0B0D12',
@@ -31,7 +32,7 @@ const BANKS = [
   }
 ];
 
-type GlobalSidebarTab = 'institutions' | 'profile' | 'debt' | 'treasury';
+type GlobalSidebarTab = 'institutions' | 'profile' | 'debt';
 
 export default function BanksTab({ company, playerCash, onRefresh }: { company: any, playerCash: number, onRefresh?: () => void }) {
   const [activeSidebarTab, setActiveSidebarTab] = useState<GlobalSidebarTab>('institutions');
@@ -43,6 +44,16 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
   const [loading, setLoading] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
+  // Every bank loan the player owes, personal and company (GET /banks/loans).
+  const [loans, setLoans] = useState<BankLoan[]>([]);
+  const [loansError, setLoansError] = useState<string | null>(null);
+
+  const reloadLoans = () => fetchMyLoans()
+    .then(list => { setLoans(list); setLoansError(null); })
+    .catch(err => {
+      console.error('Failed to load loans:', err);
+      setLoansError(err?.response?.data?.error || 'Could not load your loans. Try again in a moment.');
+    });
 
   const [myCompanies, setMyCompanies] = useState<any[]>([]);
   const [activeCompany, setActiveCompany] = useState<any>(company);
@@ -96,6 +107,9 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
         );
       }
 
+      // Loans owed by the player and every company they own.
+      promises.push(reloadLoans());
+
       // Fetch institution data
       promises.push(
         api.get('/banks/institution/drennia-national').then(res => {
@@ -135,6 +149,7 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
         const cd = await api.get(`/banks/dossier/${activeCompany.id}`);
         setCorporateDossier(cd.data);
       }
+      await reloadLoans();
       
     } catch (e: any) {
       console.error('Loan application error:', e);
@@ -174,7 +189,9 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
             corporateDossier={corporateDossier}
             institutionData={institutionData}
             loadError={loadError}
-            onBack={() => setSelectedBankId(null)}
+            loans={loans}
+            loansError={loansError}
+            onBack={() => { setSelectedBankId(null); reloadLoans(); }}
             onTakeLoan={handleTakeLoan}
             isSubmitting={isSubmitting}
             getRatingColor={getRatingColor}
@@ -202,6 +219,8 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
           personalDossier={personalDossier}
           corporateDossier={corporateDossier}
           loadError={loadError}
+          loans={loans}
+          loansError={loansError}
         />
       );
     }
@@ -209,23 +228,25 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
     if (activeSidebarTab === 'debt') {
       return (
         <div className="pt-5 md:pt-0 md:pl-8 space-y-6 animate-slide-in">
-          <h3 className="font-serif text-2xl font-bold text-zinc-100">Active Debt Schedule</h3>
-          <div className="bg-[#13161E] border border-zinc-800 rounded-lg p-8 flex flex-col items-center justify-center min-h-[300px]">
-            <Activity size={32} className="text-zinc-800 mb-4" />
-            <div className="text-zinc-500 text-sm">No active debt facilities.</div>
+          <div>
+            <h2 className="font-serif text-2xl font-bold text-ink">Active debt schedule</h2>
+            <p className="text-sm text-ink-dim mt-1">Your personal loan and the bank loans of every company you own.</p>
           </div>
-        </div>
-      );
-    }
-
-    if (activeSidebarTab === 'treasury') {
-      return (
-        <div className="pt-5 md:pt-0 md:pl-8 space-y-6 animate-slide-in">
-          <h3 className="font-serif text-2xl font-bold text-zinc-100">Treasury & Wealth</h3>
-          <div className="bg-[#13161E] border border-zinc-800 rounded-lg p-8 flex flex-col items-center justify-center min-h-[300px]">
-            <Wallet size={32} className="text-zinc-800 mb-4" />
-            <div className="text-zinc-500 text-sm">Wealth management systems are currently offline.</div>
-          </div>
+          {loansError ? (
+            <div role="alert" className="bg-surface border border-line rounded-card p-6 flex flex-wrap items-center justify-between gap-3">
+              <span className="text-sm text-bad">{loansError}</span>
+              <button type="button" onClick={() => reloadLoans()} className="btn-secondary text-xs px-3 py-1.5">Try again</button>
+            </div>
+          ) : (
+            <LoanSchedule
+              loans={loans}
+              emptyMessage="When you or one of your companies borrows from a bank, each loan appears here with what is left to pay, the monthly payment and when it ends."
+              emptyAction={{
+                label: 'Open a bank',
+                onClick: () => { setActiveSidebarTab('institutions'); setSelectedBankId(BANKS[0].id); },
+              }}
+            />
+          )}
         </div>
       );
     }
@@ -259,7 +280,7 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
             </div>
           )}
 
-          {(['institutions', 'profile', 'debt', 'treasury'] as const).map((tab) => {
+          {(['institutions', 'profile', 'debt'] as const).map((tab) => {
             const isActive = activeSidebarTab === tab;
             return (
               <button
@@ -279,8 +300,7 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
               >
                 {tab === 'institutions' ? 'Banks' :
                  tab === 'profile' ? 'Credit profile' :
-                 tab === 'debt' ? 'Debt schedule' :
-                 'Treasury'}
+                 'Debt schedule'}
               </button>
             );
           })}
@@ -343,12 +363,16 @@ function FinancialDistrict({ banks, onSelectBank }: any) {
 // ─────────────────────────────────────────────────────────────────────────────
 // FINANCIAL PROFILE
 // ─────────────────────────────────────────────────────────────────────────────
-function FinancialProfile({ company, personalDossier, corporateDossier, loadError }: any) {
+function FinancialProfile({ company, personalDossier, corporateDossier, loadError, loans, loansError }: any) {
   // Every figure here comes from the bank's dossiers, which read real rows (cash, net
   // worth, book value, company debt, loans still owed). Players read every number as
   // a fact, so a missing figure is left out with a line saying when it will appear;
   // nothing is scaled, floored or filled in.
   const companyDossier = company && corporateDossier ? corporateDossier : null;
+  // Loans come from GET /banks/loans, the one source for every loan screen.
+  const allLoans: BankLoan[] = loans || [];
+  const personalLoans = allLoans.filter(l => l.borrower === 'personal');
+  const companyLoans = company ? allLoans.filter(l => l.borrower === 'company' && l.companyId === company.id) : [];
 
   return (
     <div className="flex w-full animate-slide-in flex-col gap-6 pb-10 pt-5 md:pl-8 md:pt-0">
@@ -365,13 +389,13 @@ function FinancialProfile({ company, personalDossier, corporateDossier, loadErro
               <dl>
                 <Figure label="Cash in hand" value={money(personalDossier.metrics?.capacity)} />
                 <Figure label="Net worth" value={money(personalDossier.metrics?.capital)} hint="Cash, company book value and shares, less what you owe." />
-                <Figure label="Owed to the bank" value={money(owed(personalDossier.activeLoans))} />
-                <Figure label="Monthly repayments" value={money(monthly(personalDossier.activeLoans))} />
+                {!loansError && <Figure label="Owed to the bank" value={money(owed(personalLoans))} />}
+                {!loansError && <Figure label="Monthly repayments" value={money(monthly(personalLoans))} />}
                 {personalDossier.personalLoanLimit !== undefined && (
                   <Figure label="Personal loan limit" value={money(personalDossier.personalLoanLimit)} hint="The most the bank will lend you personally, set by your net worth." />
                 )}
               </dl>
-              <LoanList loans={personalDossier.activeLoans}
+              <LoanList loans={personalLoans} error={loansError}
                 empty="No personal loan. If you borrow from the bank, the loan and what is left to repay appear here." />
             </>
           )}
@@ -385,7 +409,7 @@ function FinancialProfile({ company, personalDossier, corporateDossier, loadErro
         ) : (
           <ProfileCard kicker="Company" title={company.name} dossier={companyDossier}
             missing={loadError ? `The company's credit file could not be loaded: ${loadError}` : "The company's credit file could not be loaded. Reopen the Banks tab to try again."}>
-            {companyDossier && <CompanyFigures dossier={companyDossier} />}
+            {companyDossier && <CompanyFigures dossier={companyDossier} loans={companyLoans} loansError={loansError} />}
           </ProfileCard>
         )}
       </div>
@@ -393,7 +417,7 @@ function FinancialProfile({ company, personalDossier, corporateDossier, loadErro
   );
 }
 
-function CompanyFigures({ dossier }: { dossier: any }) {
+function CompanyFigures({ dossier, loans, loansError }: { dossier: any; loans: BankLoan[]; loansError: string | null }) {
   const m = dossier.metrics || {};
   const assets = Number(m.totalAssets) || 0;
   const liabilities = Number(m.totalLiabilities) || 0;
@@ -405,7 +429,7 @@ function CompanyFigures({ dossier }: { dossier: any }) {
         <Figure label="Total assets" value={money(assets)} hint="Cash, cars in stock, land, owned plants and lines, shares held." />
         <Figure label="Liabilities" value={money(liabilities)} hint="Company debt plus bank loans still owed." />
         <Figure label="Book value" value={money(m.equity)} hint="Assets less liabilities." />
-        <Figure label="Monthly repayments" value={money(monthly(dossier.activeLoans))} />
+        {!loansError && <Figure label="Monthly repayments" value={money(monthly(loans))} />}
       </dl>
 
       <div className="mt-5">
@@ -422,7 +446,7 @@ function CompanyFigures({ dossier }: { dossier: any }) {
         )}
       </div>
 
-      <LoanList loans={dossier.activeLoans}
+      <LoanList loans={loans} error={loansError}
         empty="No bank loans. Facilities you take from a bank appear here with what is left to repay." />
     </>
   );
@@ -468,29 +492,31 @@ const FACILITY_NAME: Record<string, string> = {
   personal: 'Personal loan', revolver: 'Revolving credit', term: 'Term loan', trade: 'Trade finance',
 };
 
-function LoanList({ loans, empty }: { loans: any[] | undefined; empty: string }) {
-  const rows = Array.isArray(loans) ? loans : [];
+function LoanList({ loans, error, empty }: { loans: BankLoan[]; error: string | null; empty: string }) {
   return (
     <div className="mt-5">
       <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Bank loans</div>
-      {rows.length === 0 ? (
+      {error ? (
+        <p role="alert" className="mt-2 text-[13px] text-bad">{error}</p>
+      ) : loans.length === 0 ? (
         <p className="mt-2 text-[13px] text-ink-faint">{empty}</p>
       ) : (
         <ul className="mt-2 space-y-2">
-          {rows.map((l: any) => {
-            const defaulted = String(l.status).toUpperCase() === 'DEFAULTED';
+          {loans.map(l => {
+            const defaulted = l.status === 'defaulted';
+            const left = defaulted ? '' : l.monthsLeft === null ? ' · not repaid at this payment' : ` · ${l.monthsLeft} month${l.monthsLeft === 1 ? '' : 's'} left`;
             return (
-              <li key={l.id} className="rounded-control border border-line bg-raised px-3.5 py-2.5">
+              <li key={`${l.borrower}-${l.id}`} className="rounded-control border border-line bg-raised px-3.5 py-2.5">
                 <div className="flex items-baseline justify-between gap-3">
                   <span className="text-[13px] font-medium text-ink">
-                    {FACILITY_NAME[l.facility_type] || l.facility_type}
+                    {FACILITY_NAME[l.facilityType] || l.facilityType}
                     {defaulted && <span className="ml-2 text-[12px] font-semibold text-bad">Defaulted</span>}
                   </span>
-                  <span className="font-mono text-[14px] font-semibold text-ink">{money(l.remaining_principal)}</span>
+                  <span className="font-mono text-[14px] font-semibold text-ink">{money(l.remaining)}</span>
                 </div>
                 <div className="mt-0.5 flex flex-wrap justify-between gap-x-3 text-[12px] text-ink-dim">
-                  <span>{money(l.monthly_payment)} a month{l.months_remaining != null ? ` · ${l.months_remaining} months left` : ''}</span>
-                  <span>{(Number(l.interest_rate) * 100).toFixed(2)}% a year</span>
+                  <span>{defaulted ? 'No payments collected' : `${money(l.monthlyPayment)} a month${left}`}</span>
+                  <span>{(l.yearlyRate * 100).toFixed(2)}% a year</span>
                 </div>
               </li>
             );
@@ -505,8 +531,9 @@ function money(v: unknown): string {
   const n = Math.round(Number(v) || 0);
   return `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('en-US')}`;
 }
-const owed = (loans: any[] | undefined) => (loans || []).reduce((s, l) => s + (Number(l.remaining_principal) || 0), 0);
-const monthly = (loans: any[] | undefined) => (loans || []).filter(l => String(l.status).toUpperCase() !== 'DEFAULTED').reduce((s, l) => s + (Number(l.monthly_payment) || 0), 0);
+const owed = (loans: BankLoan[]) => loans.reduce((s, l) => s + l.remaining, 0);
+// A defaulted loan is still owed, but the bank no longer collects a monthly payment on it.
+const monthly = (loans: BankLoan[]) => loans.filter(l => l.status !== 'defaulted').reduce((s, l) => s + l.monthlyPayment, 0);
 
 // BankPortal moved to BankPortal.tsx
 
