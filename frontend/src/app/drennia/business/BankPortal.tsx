@@ -4,6 +4,7 @@ import { Landmark, ShieldCheck, TrendingUp, Wallet, Activity, ChevronLeft, Targe
 import { Tooltip, ResponsiveContainer, PieChart, Pie, Cell } from 'recharts';
 import { api } from '@/lib/api';
 import LoanSchedule, { BankLoan } from './LoanSchedule';
+import Tabs from '@/components/ui/Tabs';
 
 const COLORS = ['#4B6382', '#E8B84B', '#4FB286', '#8F3D3D', '#D9625A', '#868994'];
 
@@ -429,42 +430,43 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
   };
 
   return (
-    <div className="flex flex-col h-full animate-slide-in p-6 md:p-8 max-w-6xl mx-auto w-full">
-      {/* Top Navigation Bar */}
-      <div className="flex flex-col lg:flex-row items-start lg:items-center justify-between border-b border-zinc-800 pb-6 mb-6">
-        <div className="flex items-center min-w-0">
-          <button type="button" onClick={onBack} aria-label="Back to banking institutions" className="mr-4 p-2 hover:bg-zinc-800 rounded transition-colors text-zinc-400 hover:text-zinc-100 flex items-center justify-center border border-zinc-700">
-            <ChevronLeft size={16} />
-          </button>
-          <div className="w-10 h-10 rounded border border-zinc-800 flex items-center justify-center mr-4 bg-[#0B0D12]" style={{ color: bank.color }}>
-            <Landmark size={20} />
+    <div className="flex flex-col animate-slide-in w-full pt-5 md:pt-0 md:pl-8">
+      {/* Header: back link, then the bank's name with its badges and rates. Stacks on phones. */}
+      <header className="border-b border-line pb-5 mb-4 space-y-4">
+        <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-sm text-ink-dim hover:text-ink transition-colors">
+          <ChevronLeft size={16} aria-hidden />
+          All banks
+        </button>
+        <div className="flex items-start gap-3 sm:gap-4">
+          <div className="w-10 h-10 shrink-0 rounded-control border border-line bg-bg flex items-center justify-center" style={{ color: bank.color }}>
+            <Landmark size={20} aria-hidden />
           </div>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
-              <h2 className="font-serif text-2xl font-bold text-zinc-100 m-0 leading-tight tracking-wide uppercase">
-                {bank.name}
-              </h2>
+          <div className="min-w-0 flex-1">
+            <h2 className="font-serif text-xl sm:text-2xl font-bold text-ink leading-tight tracking-wide uppercase">{bank.name}</h2>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
               <span className="bg-info/10 text-info border border-info/30 px-2 py-0.5 rounded text-[10px] font-mono tracking-widest font-bold">GOVERNMENT-OWNED</span>
-              <span className="bg-zinc-800 text-zinc-300 border border-zinc-700 px-2 py-0.5 rounded text-[10px] font-mono tracking-widest">RATING: {corporateDossier?.ratingTier || 'N/A'}</span>
+              <span className="bg-raised text-ink-dim border border-line px-2 py-0.5 rounded text-[10px] font-mono tracking-widest">RATING: {corporateDossier?.ratingTier || 'N/A'}</span>
             </div>
-            
-            <div className="flex flex-wrap items-center gap-x-6 gap-y-1 mt-2">
-              <div className="text-[11px] uppercase tracking-[0.1em] text-zinc-500">
-                Base Rate: <span className="text-zinc-200">{(baseRate * 100).toFixed(1)}%</span>
-              </div>
-              <div className="text-[11px] uppercase tracking-[0.1em] text-zinc-500">
-                Liquidity Pool: <span className="text-zinc-200">${((institutionData?.availableLiquidity || 0)/1000000000).toFixed(2)}B</span>
-              </div>
-            </div>
+            <dl className="mt-2 flex flex-wrap gap-x-6 gap-y-1 text-[11px] uppercase tracking-[0.1em] text-ink-faint">
+              <div className="flex gap-1.5"><dt>Base rate</dt><dd className="font-mono text-ink">{(baseRate * 100).toFixed(1)}%</dd></div>
+              <div className="flex gap-1.5"><dt>Liquidity pool</dt><dd className="font-mono text-ink">${((institutionData?.availableLiquidity || 0)/1000000000).toFixed(2)}B</dd></div>
+            </dl>
           </div>
         </div>
-        
-          <div className="flex bg-[#13161E] p-1 rounded-md border border-zinc-800 mt-4 lg:mt-0">
-            <button onClick={() => setActiveTab('portfolio')} className={`px-4 py-1.5 text-[11px] tracking-widest uppercase rounded transition-colors ${activeTab === 'portfolio' ? 'bg-[#262B36] text-zinc-100 shadow' : 'text-zinc-500 hover:text-zinc-300'}`}>PORTFOLIO</button>
-            <button onClick={() => setActiveTab('apply')} className={`px-4 py-1.5 text-[11px] tracking-widest uppercase rounded transition-colors ${activeTab === 'apply' ? 'bg-[#262B36] text-[#E8B84B] shadow' : 'text-zinc-500 hover:text-zinc-300'}`}>APPLY FOR CREDIT</button>
-            <button onClick={() => setActiveTab('debt')} className={`px-4 py-1.5 text-[11px] tracking-widest uppercase rounded transition-colors ${activeTab === 'debt' ? 'bg-[#262B36] text-zinc-100 shadow' : 'text-zinc-500 hover:text-zinc-300'}`}>ACTIVE DEBT</button>
-          </div>
-        </div>
+      </header>
+
+      <Tabs
+        inset="none"
+        label={`${bank.name} sections`}
+        className="mb-6"
+        activeId={activeTab}
+        onChange={(id) => setActiveTab(id as 'portfolio' | 'apply' | 'debt')}
+        tabs={[
+          { id: 'portfolio', label: 'Portfolio' },
+          { id: 'apply', label: 'Apply for credit' },
+          { id: 'debt', label: 'Active debt' },
+        ]}
+      />
 
         {/* Liquidity Pool Gauge */}
         <div className="bg-[#13161E] border border-zinc-800 p-3 rounded flex items-center gap-4 mb-6" title={`National Liquidity Pool: $${((institutionData?.availableLiquidity || 0)/1000000000).toFixed(2)}B remaining. High demand increases rates.`}>
