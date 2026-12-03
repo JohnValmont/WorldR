@@ -2,8 +2,8 @@
 import React, { useState, useEffect } from 'react';
 import BankPortal from './BankPortal';
 import LoanSchedule, { BankLoan, fetchMyLoans } from './LoanSchedule';
+import CreditFactors, { RATING_TONE } from './CreditFactors';
 import { Landmark, ArrowRight } from 'lucide-react';
-import { ResponsiveContainer, Radar, RadarChart, PolarGrid, PolarAngleAxis, PolarRadiusAxis } from 'recharts';
 
 const T = {
   bg: '#0B0D12',
@@ -69,7 +69,12 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
     import('@/lib/api').then(({ companyApi }) => {
       if (companyApi) {
         companyApi.getMy().then(res => {
-          setMyCompanies(res.data.filter((c: any) => c.industry_id !== 'finance' && c.status !== 'DELETED' && !c.name?.includes('[DELETED')));
+          const list = res.data.filter((c: any) => c.industry_id !== 'finance' && c.status !== 'DELETED' && !c.name?.includes('[DELETED'));
+          setMyCompanies(list);
+          // The Business page clears its selected company on every tab but Companies, so
+          // `company` is usually null here. Borrow for the player's operating company (a
+          // character has at most one); the "Borrowing for" picker can still change it.
+          setActiveCompany((prev: any) => prev || list[0] || null);
         }).catch(err => console.error(err));
       }
     });
@@ -214,7 +219,9 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
           company={activeCompany}
           personalDossier={personalDossier}
           corporateDossier={corporateDossier}
-          getRatingColor={getRatingColor}
+          loadError={loadError}
+          loans={loans}
+          loansError={loansError}
         />
       );
     }
@@ -357,147 +364,183 @@ function FinancialDistrict({ banks, onSelectBank }: any) {
 // ─────────────────────────────────────────────────────────────────────────────
 // FINANCIAL PROFILE
 // ─────────────────────────────────────────────────────────────────────────────
-function FinancialProfile({ company, personalDossier, corporateDossier, getRatingColor }: any) {
-  // Only measured inputs from the credit dossiers (no invented axes or placeholder values:
-  // players read every chart as fact). Each is scaled to 0-100 for the shape.
-  const clamp = (n: number) => Math.max(0, Math.min(100, n));
-  const radarData = [
-    { subject: 'Character', value: clamp(personalDossier?.metrics?.character || 0) },
-    { subject: 'Capacity', value: clamp(((personalDossier?.metrics?.capacity || 0) + (corporateDossier?.metrics?.capacity || 0)) / 50000) },
-    { subject: 'Capital', value: clamp(((personalDossier?.metrics?.capital || 0) + (corporateDossier?.metrics?.capital || 0)) / 2000000) },
-    { subject: 'Collateral', value: clamp(((personalDossier?.metrics?.collateral || 0) + (corporateDossier?.metrics?.collateral || 0)) / 2000000) },
-  ];
-
-  const totalCapital = Math.max(0, (personalDossier?.metrics?.capital || 0) + (corporateDossier?.metrics?.capital || 0));
-  const totalCollateral = Math.max(0, (personalDossier?.metrics?.collateral || 0) + (corporateDossier?.metrics?.collateral || 0));
+function FinancialProfile({ company, personalDossier, corporateDossier, loadError, loans, loansError }: any) {
+  // Every figure here comes from the bank's dossiers, which read real rows (cash, net
+  // worth, book value, company debt, loans still owed). Players read every number as
+  // a fact, so a missing figure is left out with a line saying when it will appear;
+  // nothing is scaled, floored or filled in.
+  const companyDossier = company && corporateDossier ? corporateDossier : null;
+  // Loans come from GET /banks/loans, the one source for every loan screen.
+  const allLoans: BankLoan[] = loans || [];
+  const personalLoans = allLoans.filter(l => l.borrower === 'personal');
+  const companyLoans = company ? allLoans.filter(l => l.borrower === 'company' && l.companyId === company.id) : [];
 
   return (
-    <div className="flex flex-col animate-slide-in w-full pb-10 pt-5 md:pt-0 md:pl-8 space-y-10">
+    <div className="flex w-full animate-slide-in flex-col gap-6 pb-10 pt-5 md:pl-8 md:pt-0">
       <div>
-        <h2 className="font-serif text-2xl font-bold text-zinc-100 mb-2">Unified Credit Profile</h2>
-        <p className="text-sm text-zinc-400">Your consolidated financial health and credit standing.</p>
+        <h2 className="mb-1 font-serif text-2xl font-bold text-ink">Credit profile</h2>
+        <p className="text-[14px] text-ink-dim">What the State Bank sees when you ask for a loan. Figures are from your accounts as they stand now.</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
-        {/* Scores */}
-        <div className="col-span-1 flex flex-col gap-4">
-          <div className="bg-[#13161E] border border-zinc-800 rounded-lg p-6 flex-1 flex flex-col justify-center">
-            <div className="text-[10px] uppercase tracking-widest text-zinc-500 mb-2">Personal Rating</div>
-            <div className="flex items-baseline gap-3">
-              <div className="text-4xl font-serif font-bold" style={{ color: getRatingColor(personalDossier?.ratingTier || 'D') }}>
-                {personalDossier?.ratingTier || 'N/A'}
-              </div>
-              <div className="text-xs text-zinc-400">Score: {personalDossier?.riskScore || 0}/100</div>
-            </div>
-          </div>
-          <div className={`bg-[#13161E] border border-zinc-800 rounded-lg p-6 flex-1 flex flex-col justify-center ${!company ? 'opacity-50 grayscale' : ''}`}>
-            <div className="text-[10px] uppercase tracking-widest text-zinc-500 mb-2">Corporate Rating</div>
-            {company ? (
-              <div className="flex items-baseline gap-3">
-                <div className="text-4xl font-serif font-bold" style={{ color: getRatingColor(corporateDossier?.ratingTier || 'D') }}>
-                  {corporateDossier?.ratingTier || 'N/A'}
-                </div>
-                <div className="text-xs text-zinc-400">Score: {corporateDossier?.riskScore || 0}/100</div>
-              </div>
-            ) : (
-              <div className="text-xs text-zinc-500 italic mt-2">No active company</div>
-            )}
-          </div>
-        </div>
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <ProfileCard kicker="Personal" title="You" dossier={personalDossier}
+          missing="Your personal credit file could not be loaded. Reopen the Banks tab to try again.">
+          {personalDossier && (
+            <>
+              <dl>
+                <Figure label="Cash in hand" value={money(personalDossier.metrics?.capacity)} />
+                <Figure label="Net worth" value={money(personalDossier.metrics?.capital)} hint="Cash, company book value and shares, less what you owe." />
+                {!loansError && <Figure label="Owed to the bank" value={money(owed(personalLoans))} />}
+                {!loansError && <Figure label="Monthly repayments" value={money(monthly(personalLoans))} />}
+                {personalDossier.personalLoanLimit !== undefined && (
+                  <Figure label="Personal loan limit" value={money(personalDossier.personalLoanLimit)} hint="The most the bank will lend you personally, set by your net worth." />
+                )}
+              </dl>
+              <LoanList loans={personalLoans} error={loansError}
+                empty="No personal loan. If you borrow from the bank, the loan and what is left to repay appear here." />
+            </>
+          )}
+        </ProfileCard>
 
-        {/* Radar Chart */}
-        <div className="col-span-1 bg-[#13161E] border border-zinc-800 rounded-lg p-4 flex flex-col items-center justify-center min-h-[250px]">
-          <div className="text-[10px] uppercase tracking-widest text-zinc-500 mb-2 w-full text-center">Credit factors</div>
-          <div className="w-full flex-1">
-            <ResponsiveContainer width="100%" height="100%">
-              <RadarChart cx="50%" cy="50%" outerRadius="70%" data={radarData}>
-                <PolarGrid stroke="#262B36" />
-                <PolarAngleAxis dataKey="subject" tick={{ fill: '#A3A4AC', fontSize: 10 }} />
-                <PolarRadiusAxis angle={30} domain={[0, 100]} tick={false} axisLine={false} />
-                <Radar name="Credit" dataKey="value" stroke={T.gold} fill={T.gold} fillOpacity={0.2} />
-              </RadarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-
-        {/* Capital figures (real dossier numbers) */}
-        <div className="col-span-1 flex flex-col justify-center gap-4 rounded-card border border-line bg-surface p-6">
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Capital (you + company)</div>
-            <div className="mt-1 font-mono text-[22px] font-semibold text-ink">${totalCapital.toLocaleString('en-US')}</div>
-          </div>
-          <div>
-            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Collateral</div>
-            <div className="mt-1 font-mono text-[22px] font-semibold text-ink">${totalCollateral.toLocaleString('en-US')}</div>
-          </div>
-        </div>
+        {!company ? (
+          <section aria-label="Company credit" className="rounded-card border border-line bg-surface p-6">
+            <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Company</div>
+            <p className="mt-3 text-[14px] text-ink-dim">You don&apos;t run a company yet. Once you open one, its balance sheet and bank loans appear here.</p>
+          </section>
+        ) : (
+          <ProfileCard kicker="Company" title={company.name} dossier={companyDossier}
+            missing={loadError ? `The company's credit file could not be loaded: ${loadError}` : "The company's credit file could not be loaded. Reopen the Banks tab to try again."}>
+            {companyDossier && <CompanyFigures dossier={companyDossier} loans={companyLoans} loansError={loansError} />}
+          </ProfileCard>
+        )}
       </div>
     </div>
   );
 }
 
-// BankPortal moved to BankPortal.tsx
-
-// ─────────────────────────────────────────────────────────────────────────────
-// HELPERS
-// ─────────────────────────────────────────────────────────────────────────────
-function MetricRow({ label, value, desc, alert = false }: { label: string, value: string, desc: string, alert?: boolean }) {
+function CompanyFigures({ dossier, loans, loansError }: { dossier: any; loans: BankLoan[]; loansError: string | null }) {
+  const m = dossier.metrics || {};
+  const assets = Number(m.totalAssets) || 0;
+  const liabilities = Number(m.totalLiabilities) || 0;
+  const share = assets > 0 ? Math.min(1, liabilities / assets) : null;
   return (
-    <div className="flex items-center justify-between py-2 border-b border-zinc-800/50 last:border-0">
-      <div>
-        <div className="text-[11px] text-zinc-300 font-medium">{label}</div>
-        <div className="text-[10px] text-zinc-500">{desc}</div>
+    <>
+      <dl>
+        <Figure label="Cash" value={money(m.capacity)} />
+        <Figure label="Total assets" value={money(assets)} hint="Cash, cars in stock, land, owned plants and lines, shares held." />
+        <Figure label="Liabilities" value={money(liabilities)} hint="Company debt plus bank loans still owed." />
+        <Figure label="Book value" value={money(m.equity)} hint="Assets less liabilities." />
+        {!loansError && <Figure label="Monthly repayments" value={money(monthly(loans))} />}
+        {m.avgMonthlyProfit != null
+          ? <Figure label="Average monthly profit" value={money(m.avgMonthlyProfit)} hint={`Over the last ${m.monthsOfHistory} closed month${m.monthsOfHistory === 1 ? '' : 's'}, before loan payments.`} />
+          : <Figure label="Average monthly profit" value="—" hint="Appears once the company closes its first month." />}
+        {m.maxBorrow != null && <Figure label="Most you can borrow now" value={money(m.maxBorrow)} hint={`Until debts reach ${Math.round(m.maxLeverage * 100)}% of assets. After ${m.minHistoryMonths} closed months, profit must also cover the loan payments.`} />}
+      </dl>
+
+      <div className="mt-5">
+        <div className="flex items-baseline justify-between">
+          <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Debt to assets</span>
+          {share !== null && <span className="font-mono text-[14px] font-semibold text-ink">{(share * 100).toFixed(1)}%</span>}
+        </div>
+        {share === null ? (
+          <p className="mt-2 text-[13px] text-ink-faint">Appears once the company owns something: cash, cars, land or a plant.</p>
+        ) : (
+          <div className="mt-2 h-2 overflow-hidden rounded-full bg-raised" aria-hidden="true">
+            <div className={`h-full rounded-full ${share >= 0.8 ? 'bg-bad' : share >= 0.5 ? 'bg-warn' : 'bg-good'}`} style={{ width: `${share * 100}%` }} />
+          </div>
+        )}
       </div>
-      <div className={`text-[12px] font-mono font-bold ${alert ? 'text-[#D9625A]' : 'text-[#ECEAE4]'}`}>
-        {value}
+
+      <LoanList loans={loans} error={loansError}
+        empty="No bank loans. Facilities you take from a bank appear here with what is left to repay." />
+    </>
+  );
+}
+
+function ProfileCard({ kicker, title, dossier, missing, children }: { kicker: string; title: string; dossier: any; missing: string; children: React.ReactNode }) {
+  return (
+    <section aria-label={`${kicker} credit`} className="rounded-card border border-line bg-surface p-6">
+      <div className="flex items-start justify-between gap-4">
+        <div className="min-w-0">
+          <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">{kicker}</div>
+          <h3 className="mt-1 truncate text-[18px] font-semibold text-ink">{title}</h3>
+        </div>
+        {dossier?.ratingTier && (
+          <div className="shrink-0 text-right">
+            <div className={`font-serif text-3xl font-bold leading-none ${RATING_TONE[dossier.ratingTier] || 'text-bad'}`}>{dossier.ratingTier}</div>
+            <div className="mt-1 text-[12px] text-ink-dim">Score {dossier.riskScore}/100</div>
+          </div>
+        )}
       </div>
+      <div className="mt-4">
+        {dossier ? children : <p className="text-[14px] text-ink-dim">{missing}</p>}
+      </div>
+      {dossier?.rating && (
+        <div className="mt-6 border-t border-line pt-4">
+          <CreditFactors rating={dossier.rating} />
+        </div>
+      )}
+    </section>
+  );
+}
+
+function Figure({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <div className="flex items-start justify-between gap-4 border-b border-line py-2.5 last:border-0">
+      <dt>
+        <div className="text-[13px] text-ink-dim">{label}</div>
+        {hint && <div className="text-[12px] text-ink-faint">{hint}</div>}
+      </dt>
+      <dd className="font-mono text-[14px] font-semibold text-ink">{value}</dd>
     </div>
   );
 }
 
-function FacilityCard({ 
-  title, rate, desc, amount, type, dossier, onApply, isSubmitting, 
-  reqRating, reqCharacter, reqCapacity, isDistressedOnly, accentColor
-}: any) {
-  
-  let disabledReason = null;
-  
-  if (!dossier) disabledReason = "Loading...";
-  else if (reqRating && !reqRating.includes(dossier.ratingTier)) disabledReason = "Rating Too Low";
-  else if (reqCharacter !== undefined && dossier.metrics.character < reqCharacter) disabledReason = "Reputation Too Low";
-  else if (reqCapacity !== undefined && dossier.metrics.capacity < reqCapacity) disabledReason = "Negative Cashflow";
-  else if (isDistressedOnly && (dossier.metrics.capacity >= 0 && dossier.ratingTier !== 'D' && dossier.ratingTier !== 'CCC')) disabledReason = "Not Distressed";
+const FACILITY_NAME: Record<string, string> = {
+  personal: 'Personal loan', revolver: 'Revolving credit', term: 'Term loan', trade: 'Trade finance',
+};
 
+function LoanList({ loans, error, empty }: { loans: BankLoan[]; error: string | null; empty: string }) {
   return (
-    <div className={`bg-[#1E1B14] border ${isDistressedOnly ? 'border-[#8F3D3D]' : 'border-[#262B36]'} p-5 rounded-lg flex flex-col hover:border-zinc-700 transition-colors`}>
-      <div className="flex justify-between items-start mb-2">
-        <div className={`text-sm font-bold ${isDistressedOnly ? 'text-[#ff8888]' : 'text-[#ECEAE4]'}`}>{title}</div>
-        <div className={`text-xs font-mono font-bold ${isDistressedOnly ? 'text-[#ff8888]' : ''}`} style={{ color: !isDistressedOnly ? accentColor : undefined }}>{rate}</div>
-      </div>
-      <div className="text-[11px] text-[#A3A4AC] mb-6 flex-1 leading-relaxed">{desc}</div>
-      
-      {disabledReason ? (
-        <button disabled className="w-full bg-[#13161E] border border-zinc-800 text-zinc-600 py-2.5 text-[10px] uppercase tracking-widest rounded cursor-not-allowed">
-          {disabledReason}
-        </button>
+    <div className="mt-5">
+      <div className="text-[11px] font-semibold uppercase tracking-[0.12em] text-ink-faint">Bank loans</div>
+      {error ? (
+        <p role="alert" className="mt-2 text-[13px] text-bad">{error}</p>
+      ) : loans.length === 0 ? (
+        <p className="mt-2 text-[13px] text-ink-faint">{empty}</p>
       ) : (
-        <button 
-          onClick={() => onApply(type, amount)}
-          disabled={isSubmitting}
-          className={`w-full py-2.5 text-[10px] uppercase tracking-widest rounded transition-all shadow-sm
-            ${isDistressedOnly 
-              ? 'bg-[#8F3D3D]/10 border border-[#8F3D3D] text-[#ff8888] hover:bg-[#8F3D3D]/30'
-              : 'border hover:opacity-80'
-          } ${isSubmitting ? 'opacity-50 cursor-wait' : ''}`}
-          style={!isDistressedOnly ? { 
-            borderColor: accentColor, 
-            color: accentColor,
-            backgroundColor: `${accentColor}15` // 15 hex alpha for ~8% opacity
-          } : undefined}
-        >
-          {isSubmitting ? 'Processing...' : `Apply for $${(amount/1000).toFixed(0)}k`}
-        </button>
+        <ul className="mt-2 space-y-2">
+          {loans.map(l => {
+            const defaulted = l.status === 'defaulted';
+            const left = defaulted ? '' : l.monthsLeft === null ? ' · not repaid at this payment' : ` · ${l.monthsLeft} month${l.monthsLeft === 1 ? '' : 's'} left`;
+            return (
+              <li key={`${l.borrower}-${l.id}`} className="rounded-control border border-line bg-raised px-3.5 py-2.5">
+                <div className="flex items-baseline justify-between gap-3">
+                  <span className="text-[13px] font-medium text-ink">
+                    {FACILITY_NAME[l.facilityType] || l.facilityType}
+                    {defaulted && <span className="ml-2 text-[12px] font-semibold text-bad">Defaulted</span>}
+                  </span>
+                  <span className="font-mono text-[14px] font-semibold text-ink">{money(l.remaining)}</span>
+                </div>
+                <div className="mt-0.5 flex flex-wrap justify-between gap-x-3 text-[12px] text-ink-dim">
+                  <span>{defaulted ? 'No payments collected' : `${money(l.monthlyPayment)} a month${left}`}</span>
+                  <span>{(l.yearlyRate * 100).toFixed(2)}% a year</span>
+                </div>
+              </li>
+            );
+          })}
+        </ul>
       )}
     </div>
   );
 }
+
+function money(v: unknown): string {
+  const n = Math.round(Number(v) || 0);
+  return `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('en-US')}`;
+}
+const owed = (loans: BankLoan[]) => loans.reduce((s, l) => s + l.remaining, 0);
+// A defaulted loan is still owed, but the bank no longer collects a monthly payment on it.
+const monthly = (loans: BankLoan[]) => loans.filter(l => l.status !== 'defaulted').reduce((s, l) => s + l.monthlyPayment, 0);
+
+// BankPortal moved to BankPortal.tsx

@@ -1,15 +1,20 @@
+import { Knex } from 'knex';
 import { refreshCompanyValue } from '../services/companyValue';
 import { Request, Response, NextFunction } from 'express';
 import { db } from '../../config/database';
 import { randomUUID } from 'crypto';
 import {
-  BANK_DEFAULT_AFTER_MISSES, BANK_ID, COMPANY_LOAN_MAX_TERM, COMPANY_LOAN_MIN_TERM, PERSONAL_LOAN_MIN, PERSONAL_LOAN_REFUSED_RATINGS,
-  PERSONAL_LOAN_SPREAD, PERSONAL_LOAN_TERM_MONTHS,
+  AmortizationType, BANK_DEFAULT_AFTER_MISSES, BANK_ID, COMPANY_LOAN_MAX_TERM, COMPANY_LOAN_MIN_TERM, CompanyFacilityType,
+  DEFAULT_BASE_RATE, LIQUIDITY_SQUEEZE_PREMIUM, LIQUIDITY_SQUEEZE_SHARE, MANUFACTURING_RATE_DISCOUNT,
+  PERSONAL_LOAN_MIN, PERSONAL_LOAN_REFUSED_RATINGS, PERSONAL_LOAN_SPREAD, PERSONAL_LOAN_TERM_MONTHS,
 } from '../constants/banking';
 import {
   facilityBaseRate, isCompanyFacility, loanStateFromRow, LoanKind, monthlyPayment, parseAmortization, parseLoanAmount, parseTerm,
   personalLoanAllowed, personalLoanLimit, projectLoan,
 } from '../services/banking.rules';
+import { CreditRating, decideCompanyLoan, LoanDecision, maxBorrowByLeverage, rateCompany, ratePersonal } from '../services/credit.rules';
+import { loadCompanyCredit, loadPersonalCredit } from '../services/credit.service';
+import { CREDIT_MIN_HISTORY_MONTHS, MAX_POST_LOAN_LEVERAGE } from '../constants/credit';
 
 /**
  * One bank loan as the loan screens show it. Defaulted loans are listed (still
@@ -123,116 +128,66 @@ export class BankController {
   }
 
   // ── GET /banks/dossier/:companyId ──────────────────────────────────────────
+  // The company's credit rating and every figure behind it (credit.rules.ts).
   static async getCreditDossier(req: Request, res: Response, next: NextFunction) {
     try {
       const { companyId } = req.params;
-
-      // Resolve to character first (the correct pattern used everywhere else)
       const character = await getActiveCharacter(req.user!.id);
       if (!character) return res.status(404).json({ error: 'Character not found' });
 
       const company = await db('companies').where({ id: companyId }).first();
       if (!company) return res.status(404).json({ error: 'Company not found' });
-
-      // Correct ownership check: character UUID vs character UUID
       if (company.owner_character_id !== character.id) {
         return res.status(403).json({ error: 'Unauthorized: company does not belong to this character' });
       }
 
-      // Financial details
-      const finances = await db('company_finances').where({ company_id: companyId }).first();
-      const cash = Number(finances?.available_cash || 0);
-      const dbEquity = Number(finances?.company_value || 0);
-      const dbDebt = Number(finances?.debt || 0);
+      const [credit, bank] = await Promise.all([
+        loadCompanyCredit(db, companyId),
+        db('banking_institutions').where({ id: BANK_ID }).first(),
+      ]);
+      const rating = rateCompany(credit.inputs);
+      await saveRatingHistory('company_credit_ratings', 'company_id', companyId, rating);
 
-      let reputationScore = Number(company.reputation || 0);
-      let trustScore = 0;
-      let engineeringRep = 0;
-
-      const activeLoans = await db('banking_active_loans').where({ borrower_id: companyId, status: 'ACTIVE' });
-      const bankingLiabilities = activeLoans.reduce((sum: number, l: any) => sum + Number(l.remaining_principal), 0);
-      
-      const totalLiabilities = dbDebt + bankingLiabilities;
-
-      // company_value in DB is Equity from manufacturing perspective: Cash + HardAssets(Land/Factories) - dbDebt.
-      // Therefore, Gross Assets (Collateral) = dbEquity + dbDebt
-      const totalAssets = dbEquity + dbDebt;
-      const equity = totalAssets - totalLiabilities;
-
-      // State Rescue Guarantee: The National Bank implicitly backs manufacturing firms with a minimum $25M collateral 
-      // allowance so distressed players can borrow their way out of bankruptcy.
-      const effectiveAssets = Math.max(totalAssets, 25_000_000);
-
-      // Net income approximation for DSCR
-      const mockNetIncome = Math.max(effectiveAssets * 0.15, 500_000);
-      const annualDebtService = activeLoans.reduce((sum: number, l: any) => sum + (Number(l.monthly_payment) * 12), 0);
-      const dscr = annualDebtService > 0 ? mockNetIncome / annualDebtService : mockNetIncome;
-      const ltv = totalLiabilities / effectiveAssets;
-
-      if (company.industry_id === 'manufacturing') {
-        const brandStats = await db('manufacturing_brand_awareness').where({ company_id: companyId });
-        trustScore = brandStats.reduce((sum: number, b: any) => sum + Number(b.trust), 0) / (brandStats.length || 1);
-
-        const eng = await db('manufacturing_engineering_reputation').where({ company_id: companyId }).first();
-        if (eng) {
-          engineeringRep = (Number(eng.reliability_rep) + Number(eng.mfg_efficiency_rep)) / 2;
-        }
-      }
-
-      // Sovereign Score
-      const ltvScore = ltv < 0.2 ? 95 : ltv < 0.5 ? 85 : ltv < 0.8 ? 70 : 40;
-      const dscrScore = annualDebtService <= 1 ? 100 : (dscr > 2.0 ? 90 : dscr > 1.25 ? 75 : 50);
-      const liqScore = cash > 1_000_000 ? 90 : cash > 100_000 ? 70 : cash > 0 ? 50 : 30;
-      const marginScore = 80;
-      const industryScore = 80;
-
-      let riskScore = (ltvScore * 0.3) + (dscrScore * 0.25) + (liqScore * 0.2) + (marginScore * 0.15) + (industryScore * 0.10);
-      riskScore = Math.max(0, Math.min(100, Math.round(riskScore)));
-
-      let ratingTier = 'D';
-      if (riskScore >= 80) ratingTier = 'AAA';
-      else if (riskScore >= 60) ratingTier = 'BBB';
-      else if (riskScore >= 40) ratingTier = 'B';
-      else if (riskScore >= 20) ratingTier = 'CCC';
-
-      // Save rating history (wrapped in try-catch — table may not exist on old prod DBs)
-      try {
-        const clock = await db('world_clock').first();
-        if (clock) {
-          await db('company_credit_ratings').insert({
-            company_id: companyId,
-            world_year: clock.current_year,
-            world_month: clock.current_month,
-            rating_tier: ratingTier,
-            risk_score: riskScore,
-          }).onConflict(['company_id', 'world_year', 'world_month']).merge();
-        }
-      } catch (_ratingErr) {
-        // Non-fatal: rating history table may not yet be migrated on this environment
-      }
-
-      const bank = await db('banking_institutions').where({ id: BANK_ID }).first();
-      const baseRate = bank ? Number(bank.base_lending_rate) : 0.05;
-
+      const { totalAssets, totalLiabilities, equity, ltv } = credit.balanceSheet;
       res.json({
-        ratingTier,
-        riskScore,
+        ratingTier: rating.tier,
+        riskScore: rating.score,
+        rating,
         metrics: {
-          character: reputationScore,
-          capacity: cash,
-          capital: equity,
-          collateral: totalAssets,
-          conditions: company.industry_id,
+          capacity: credit.inputs.cash,
           totalAssets,
           totalLiabilities,
           equity,
-          mockNetIncome,
-          dscr,
           ltv,
+          monthlyDebtService: credit.inputs.monthlyDebtService,
+          avgMonthlyProfit: credit.avgMonthlyProfit,
+          monthsOfHistory: credit.inputs.history.length,
+          maxBorrow: maxBorrowByLeverage(totalAssets, totalLiabilities),
+          // The lending limits, so screens never write these numbers themselves.
+          maxLeverage: MAX_POST_LOAN_LEVERAGE,
+          minHistoryMonths: CREDIT_MIN_HISTORY_MONTHS,
         },
-        activeLoans,
-        baseRate,
+        activeLoans: credit.owedLoans,
+        baseRate: bank ? Number(bank.base_lending_rate) : DEFAULT_BASE_RATE,
       });
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  // ── POST /banks/loan/:companyId/quote ─────────────────────────────────────
+  // Read-only: what the bank would decide for this loan, with the same rules
+  // takeLoan applies. Nothing is written.
+  static async quoteLoan(req: Request, res: Response, next: NextFunction) {
+    try {
+      const request = parseCompanyLoanRequest(req.body);
+      if ('error' in request) return res.status(400).json({ error: request.error });
+      const character = await getActiveCharacter(req.user!.id);
+      if (!character) return res.status(404).json({ error: 'Character not found' });
+
+      const outcome = await assessCompanyLoan(db, req.params.companyId, character.id, request);
+      if ('status' in outcome) return res.status(outcome.status).json(outcome.body);
+      res.json(quoteView(outcome));
     } catch (error) {
       next(error);
     }
@@ -245,83 +200,24 @@ export class BankController {
   static async takeLoan(req: Request, res: Response, next: NextFunction) {
     try {
       const { companyId } = req.params;
-      const { facilityType, purpose } = req.body ?? {};
-      const principalAmount = parseLoanAmount(req.body?.principalAmount);
-      const term = parseTerm(req.body?.term);
-      const amortizationType = parseAmortization(req.body?.amortizationType);
-      if (!isCompanyFacility(facilityType)) return res.status(400).json({ error: 'Invalid facility type.' });
-      if (principalAmount === null) return res.status(400).json({ error: 'Enter a loan amount in whole dollars above zero.' });
-      if (term === null) return res.status(400).json({ error: `The term must be ${COMPANY_LOAN_MIN_TERM} to ${COMPANY_LOAN_MAX_TERM} months.` });
-      if (amortizationType === null) return res.status(400).json({ error: 'Repayment must be amortizing or balloon.' });
+      const request = parseCompanyLoanRequest(req.body);
+      if ('error' in request) return res.status(400).json({ error: request.error });
+      const purpose = req.body?.purpose;
 
       const character = await getActiveCharacter(req.user!.id);
       if (!character) return res.status(404).json({ error: 'Character not found' });
 
       const outcome = await db.transaction(async (trx) => {
-        const company = await trx('companies').where({ id: companyId }).first();
-        if (!company) return { status: 404, body: { error: 'Company not found' } };
-        if (company.owner_character_id !== character.id) return { status: 403, body: { error: 'Unauthorized' } };
-
         const finances = await trx('company_finances').where({ company_id: companyId }).forUpdate().first();
         if (!finances) return { status: 404, body: { error: 'Company finances not found' } };
 
-        const defaulted = await trx('banking_active_loans').where({ borrower_id: companyId, status: 'DEFAULTED' }).first();
-        if (defaulted) return { status: 400, body: { error: 'The bank will not lend to a company that has defaulted on a loan.' } };
-        const existingLoan = await trx('banking_active_loans')
-          .where({ borrower_id: companyId, facility_type: facilityType, status: 'ACTIVE' })
-          .first();
-        if (existingLoan) return { status: 400, body: { error: 'You already have an active facility of this type.' } };
+        const assessed = await assessCompanyLoan(trx, companyId, character.id, request);
+        if ('status' in assessed) return assessed;
+        if (!assessed.decision.approved) return { status: 400, body: { error: assessed.decision.reason } };
 
+        const { facilityType, principalAmount, term, amortizationType } = request;
         const clock = await trx('world_clock').first();
-        const bank = await trx('banking_institutions').where({ id: BANK_ID }).first();
-        if (!bank) return { status: 503, body: { error: 'The bank is closed.' } };
-        const baseRate = Number(bank.base_lending_rate);
-
-        const totalAssetsBank = Number(bank.total_deposits) + Number(bank.base_treasury_injection);
-        const reserveRequired = totalAssetsBank * Number(bank.reserve_requirement_ratio);
-        const loans = await trx('banking_active_loans').where({ bank_id: BANK_ID, status: 'ACTIVE' }).sum('remaining_principal as total_lent');
-        const totalLent = Number(loans[0]?.total_lent || 0);
-        const availableLiquidity = totalAssetsBank - reserveRequired - totalLent;
-        if (principalAmount > availableLiquidity) {
-          return { status: 400, body: { error: 'The bank does not have enough liquidity to fund this loan.' } };
-        }
-
-        const activeCompanyLoans = await trx('banking_active_loans').where({ borrower_id: companyId, status: 'ACTIVE' });
-        const bankingLiabilities = activeCompanyLoans.reduce((sum: number, l: any) => sum + Number(l.remaining_principal), 0);
         const currentCash = Number(finances.available_cash || 0);
-        const dbEquity = Number(finances.company_value || 0);
-        const dbDebt = Number(finances.debt || 0);
-
-        const currentLiabilities = dbDebt + bankingLiabilities;
-        // company_value is equity (cash + hard assets - debt), so gross assets = equity + debt.
-        const totalAssets = dbEquity + dbDebt;
-        // State Rescue Guarantee: the bank counts at least $25M of collateral for any company.
-        const effectiveAssets = Math.max(totalAssets, 25_000_000);
-        const ltv = (currentLiabilities + principalAmount) / effectiveAssets;
-        if (ltv > 1.0) return { status: 400, body: { error: 'Loan denied: Post-deal LTV exceeds 100%. Collateral insufficient.' } };
-
-        const mockNetIncome = Math.max(effectiveAssets * 0.15, 500_000);
-        const annualDebtService = activeCompanyLoans.reduce((sum: number, l: any) => sum + (Number(l.monthly_payment) * 12), 0) + (principalAmount * 0.10);
-        const dscr = mockNetIncome / annualDebtService;
-        if (dscr < 1.0) return { status: 400, body: { error: 'Loan denied: DSCR below 1.0x. Cash flow insufficient.' } };
-
-        const portfolioEquity = effectiveAssets - currentLiabilities;
-        const maxPrincipal = Math.min(availableLiquidity, (portfolioEquity * 0.6) + (effectiveAssets * 0.8));
-        if (principalAmount > maxPrincipal) {
-          return { status: 400, body: { error: `Invalid principal amount. Max for your portfolio is $${Math.floor(Math.max(0, maxPrincipal)).toLocaleString('en-US')}` } };
-        }
-
-        const ltvScore = ltv < 0.5 ? 95 : ltv < 0.85 ? 85 : ltv < 1.0 ? 70 : 40;
-        const dscrScore = dscr > 2.0 ? 90 : dscr > 1.25 ? 75 : 50;
-        const liqScore = currentCash > principalAmount ? 90 : 60;
-        const overallScore = (ltvScore * 0.3) + (dscrScore * 0.25) + (liqScore * 0.2) + (88 * 0.15) + (80 * 0.10);
-        const riskPremium = overallScore > 85 ? 0.005 : overallScore > 70 ? 0.015 : 0.03;
-
-        let interestRate = facilityBaseRate(facilityType, baseRate) + riskPremium;
-        if (availableLiquidity / totalAssetsBank < 0.30) interestRate += 0.02; // liquidity squeeze
-        if (company.industry_id === 'manufacturing') interestRate -= 0.01;     // state mandate discount
-
-        const pmt = monthlyPayment(principalAmount, interestRate, term, amortizationType);
 
         await trx('company_finances').where({ company_id: companyId }).increment('available_cash', principalAmount);
         await trx('banking_active_loans').insert({
@@ -331,8 +227,8 @@ export class BankController {
           facility_type: facilityType,
           principal_amount: principalAmount,
           remaining_principal: principalAmount,
-          interest_rate: interestRate,
-          monthly_payment: pmt,
+          interest_rate: assessed.interestRate,
+          monthly_payment: assessed.monthlyPayment,
           next_payment_arc: (clock?.current_month || 0) + 1,
           amortization_type: amortizationType,
           purpose: typeof purpose === 'string' ? purpose.slice(0, 200) : 'general',
@@ -351,7 +247,7 @@ export class BankController {
           description: `Loan Disbursement (${facilityType.toUpperCase()})`,
         });
         await refreshCompanyValue(trx, companyId);
-        return { status: 200, body: { message: 'Loan secured successfully.', monthlyPayment: pmt } };
+        return { status: 200, body: { message: 'Loan secured successfully.', monthlyPayment: assessed.monthlyPayment, interestRate: assessed.interestRate } };
       });
       return res.status(outcome.status).json(outcome.body);
     } catch (error) {
@@ -365,55 +261,27 @@ export class BankController {
       const character = await getActiveCharacter(req.user!.id);
       if (!character) return res.status(404).json({ error: 'Character not found' });
 
-      const finances = await db('character_finances').where({ character_id: character.id }).first();
-      const cash = Number(finances?.cash_in_hand || 0);
-      const netWorth = Number(finances?.net_worth || 0);
-
-      let riskScore = 50;
-      if (cash > 100_000) riskScore += 10;
-      if (cash < 0) riskScore -= 20;
-      if (netWorth > 500_000) riskScore += 15;
-      riskScore = Math.max(0, Math.min(100, riskScore));
-
-      let ratingTier = 'D';
-      if (riskScore >= 80) ratingTier = 'AAA';
-      else if (riskScore >= 60) ratingTier = 'BBB';
-      else if (riskScore >= 40) ratingTier = 'B';
-      else if (riskScore >= 20) ratingTier = 'CCC';
-
-      // Save rating history (wrapped — table may not exist)
-      try {
-        const clock = await db('world_clock').first();
-        if (clock) {
-          await db('character_credit_ratings').insert({
-            character_id: character.id,
-            world_year: clock.current_year,
-            world_month: clock.current_month,
-            rating_tier: ratingTier,
-            risk_score: riskScore,
-          }).onConflict(['character_id', 'world_year', 'world_month']).merge();
-        }
-      } catch (_ratingErr) {
-        // Non-fatal
-      }
-
-      const bank = await db('banking_institutions').where({ id: BANK_ID }).first();
-      const baseRate = bank ? Number(bank.base_lending_rate) : 0.05;
+      const [credit, bank] = await Promise.all([
+        loadPersonalCredit(db, character.id),
+        db('banking_institutions').where({ id: BANK_ID }).first(),
+      ]);
+      const rating = ratePersonal(credit.inputs);
+      await saveRatingHistory('character_credit_ratings', 'character_id', character.id, rating);
 
       res.json({
-        ratingTier,
-        riskScore,
+        ratingTier: rating.tier,
+        riskScore: rating.score,
+        rating,
         metrics: {
-          character: 70,
-          capacity: cash,
-          capital: netWorth,
-          collateral: netWorth * 0.3,
-          conditions: 'Stable',
+          capacity: credit.inputs.cash,
+          capital: credit.inputs.netWorth,
+          owed: credit.inputs.owed,
+          monthlyPayment: credit.inputs.monthlyPayment,
         },
-        baseRate,
+        baseRate: bank ? Number(bank.base_lending_rate) : DEFAULT_BASE_RATE,
         // What the bank will lend you personally, and what you owe it.
-        personalLoanLimit: personalLoanLimit(netWorth),
-        activeLoans: await db('character_debt_facilities').where({ character_id: character.id }).whereIn('status', ['active', 'defaulted']),
+        personalLoanLimit: personalLoanLimit(credit.inputs.netWorth),
+        activeLoans: credit.owedLoans,
       });
     } catch (error) {
       next(error);
@@ -437,18 +305,15 @@ export class BankController {
         const finances = await trx('character_finances').where({ character_id: character.id }).forUpdate().first();
         if (!finances) return { status: 404, body: { error: 'Character finances not found' } };
 
-        const latestRating = await trx('character_credit_ratings')
-          .where({ character_id: character.id })
-          .orderBy('world_year', 'desc')
-          .orderBy('world_month', 'desc')
-          .first();
-        if (PERSONAL_LOAN_REFUSED_RATINGS.includes(latestRating?.rating_tier || 'D')) {
-          return { status: 400, body: { error: 'Credit rating too low for personal loan.' } };
+        // The rating as it stands now, from the same rule the Banks screen shows
+        // (it used to read the last rating saved by opening that screen).
+        const credit = await loadPersonalCredit(trx, character.id);
+        if (credit.inputs.hasDefault) return { status: 400, body: { error: 'The bank will not lend to you after a default.' } };
+        const rating = ratePersonal(credit.inputs);
+        if (PERSONAL_LOAN_REFUSED_RATINGS.includes(rating.tier)) {
+          return { status: 400, body: { error: `Your credit rating is ${rating.tier}; the bank does not make personal loans at that rating.` } };
         }
-
-        const loans = await trx('character_debt_facilities').where({ character_id: character.id }).whereIn('status', ['active', 'defaulted']);
-        if (loans.some((l: any) => l.status === 'defaulted')) return { status: 400, body: { error: 'The bank will not lend to you after a default.' } };
-        if (loans.length) return { status: 400, body: { error: 'You already have a personal loan. Repay it first.' } };
+        if (credit.owedLoans.length) return { status: 400, body: { error: 'You already have a personal loan. Repay it first.' } };
 
         const { ok, limit } = personalLoanAllowed(principalAmount, Number(finances.net_worth || 0));
         if (!ok) {
@@ -458,7 +323,7 @@ export class BankController {
         }
 
         const bank = await trx('banking_institutions').where({ id: BANK_ID }).first();
-        const interestRate = Number(bank?.base_lending_rate ?? 0.05) + PERSONAL_LOAN_SPREAD;
+        const interestRate = Number(bank?.base_lending_rate ?? DEFAULT_BASE_RATE) + PERSONAL_LOAN_SPREAD;
         const pmt = monthlyPayment(principalAmount, interestRate, PERSONAL_LOAN_TERM_MONTHS);
 
         await trx('character_finances').where({ character_id: character.id }).increment('cash_in_hand', principalAmount);
@@ -482,5 +347,99 @@ export class BankController {
     } catch (error) {
       next(error);
     }
+  }
+}
+
+// ── Company loan assessment (shared by quote and take) ───────────────────────
+
+interface CompanyLoanRequest {
+  facilityType: CompanyFacilityType;
+  principalAmount: number;
+  term: number;
+  amortizationType: AmortizationType;
+}
+
+function parseCompanyLoanRequest(body: any): CompanyLoanRequest | { error: string } {
+  const facilityType = body?.facilityType;
+  const principalAmount = parseLoanAmount(body?.principalAmount);
+  const term = parseTerm(body?.term);
+  const amortizationType = parseAmortization(body?.amortizationType);
+  if (!isCompanyFacility(facilityType)) return { error: 'Invalid facility type.' };
+  if (principalAmount === null) return { error: 'Enter a loan amount in whole dollars above zero.' };
+  if (term === null) return { error: `The term must be ${COMPANY_LOAN_MIN_TERM} to ${COMPANY_LOAN_MAX_TERM} months.` };
+  if (amortizationType === null) return { error: 'Repayment must be amortizing or balloon.' };
+  return { facilityType, principalAmount, term, amortizationType };
+}
+
+interface CompanyLoanAssessment {
+  decision: LoanDecision;
+  interestRate: number;
+  monthlyPayment: number;
+  baseRate: number;
+  adjustments: { label: string; rate: number }[];
+}
+
+/**
+ * Everything the bank checks before a company loan: ownership, an existing
+ * facility of the same type, the bank's own money, and the company's rating and
+ * debt limit with the new loan counted (credit.rules decideCompanyLoan).
+ */
+async function assessCompanyLoan(
+  conn: Knex | Knex.Transaction, companyId: string, characterId: string, r: CompanyLoanRequest,
+): Promise<CompanyLoanAssessment | { status: number; body: { error: string } }> {
+  const [company, existing, bank, lent, credit] = await Promise.all([
+    conn('companies').where({ id: companyId }).first(),
+    conn('banking_active_loans').where({ borrower_type: 'company', borrower_id: companyId, facility_type: r.facilityType, status: 'ACTIVE' }).first(),
+    conn('banking_institutions').where({ id: BANK_ID }).first(),
+    conn('banking_active_loans').where({ bank_id: BANK_ID, status: 'ACTIVE' }).sum('remaining_principal as total_lent'),
+    loadCompanyCredit(conn, companyId),
+  ]);
+  if (!company) return { status: 404, body: { error: 'Company not found' } };
+  if (company.owner_character_id !== characterId) return { status: 403, body: { error: 'Unauthorized' } };
+  if (existing) return { status: 400, body: { error: 'You already have an active facility of this type.' } };
+  if (!bank) return { status: 503, body: { error: 'The bank is closed.' } };
+
+  const bankAssets = Number(bank.total_deposits) + Number(bank.base_treasury_injection);
+  const available = bankAssets - bankAssets * Number(bank.reserve_requirement_ratio) - Number(lent[0]?.total_lent || 0);
+  if (r.principalAmount > available) return { status: 400, body: { error: 'The bank does not have enough money to fund this loan.' } };
+
+  const baseRate = facilityBaseRate(r.facilityType, Number(bank.base_lending_rate));
+  const estimate = monthlyPayment(r.principalAmount, baseRate, r.term, r.amortizationType);
+  const decision = decideCompanyLoan(credit.inputs, r.principalAmount, estimate);
+
+  const adjustments: { label: string; rate: number }[] = [{ label: `Rating ${decision.rating.tier}`, rate: decision.ratePremium }];
+  if (bankAssets > 0 && available / bankAssets < LIQUIDITY_SQUEEZE_SHARE) adjustments.push({ label: 'The bank is short of money', rate: LIQUIDITY_SQUEEZE_PREMIUM });
+  if (company.industry_id === 'manufacturing') adjustments.push({ label: 'Car maker discount', rate: -MANUFACTURING_RATE_DISCOUNT });
+  const interestRate = baseRate + adjustments.reduce((s, a) => s + a.rate, 0);
+  return { decision, interestRate, monthlyPayment: monthlyPayment(r.principalAmount, interestRate, r.term, r.amortizationType), baseRate, adjustments };
+}
+
+function quoteView(a: CompanyLoanAssessment) {
+  return {
+    approved: a.decision.approved,
+    reason: a.decision.reason,
+    maxPrincipal: a.decision.maxPrincipal,
+    rating: a.decision.rating,
+    baseRate: a.baseRate,
+    adjustments: a.adjustments,
+    interestRate: a.interestRate,
+    monthlyPayment: a.monthlyPayment,
+  };
+}
+
+/** One rating row per borrower per month. The table is missing on very old databases. */
+async function saveRatingHistory(table: 'company_credit_ratings' | 'character_credit_ratings', idColumn: 'company_id' | 'character_id', id: string, rating: CreditRating) {
+  try {
+    const clock = await db('world_clock').first();
+    if (!clock) return;
+    await db(table).insert({
+      [idColumn]: id,
+      world_year: clock.current_year,
+      world_month: clock.current_month,
+      rating_tier: rating.tier,
+      risk_score: rating.score,
+    }).onConflict([idColumn, 'world_year', 'world_month']).merge();
+  } catch (_ratingErr) {
+    // Non-fatal: rating history is a record, nothing reads it to decide a loan.
   }
 }

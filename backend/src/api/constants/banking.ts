@@ -21,6 +21,13 @@ export const COMPANY_LOAN_MAX_TERM = 120;
 export const AMORTIZATION_TYPES = ['amortizing', 'balloon'] as const;
 export type AmortizationType = typeof AMORTIZATION_TYPES[number];
 
+/** Used only if the bank's row has no base rate. */
+export const DEFAULT_BASE_RATE = 0.05;
+/** When the bank has less than this share of its money left to lend, every company loan costs more. */
+export const LIQUIDITY_SQUEEZE_SHARE = 0.30;
+export const LIQUIDITY_SQUEEZE_PREMIUM = 0.02;
+/** Yearly rate discount for car makers (state mandate). */
+export const MANUFACTURING_RATE_DISCOUNT = 0.01;
 /** Personal loans: one at a time, 60 months, base rate + 6%. */
 export const PERSONAL_LOAN_TERM_MONTHS = 60;
 export const PERSONAL_LOAN_SPREAD = 0.06;
