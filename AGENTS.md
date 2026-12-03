@@ -251,6 +251,14 @@ Phase 4 (Self-Analytics, Market Structure, and Paid Research) is completely fini
 - Company goals: constants/businessGoals.ts + services/businessGoals.rules.ts (tests/businessGoals.test.ts), facts from real rows in the manufacturing data endpoint. Goals pay nothing.
 - Drennia's rivals are listed on the DRX Bourse by seed 0007 (adds only what is missing) so Capital Partners firms have something to buy.
 
+## Nation banks — Operational Rules (DO NOT BREAK)
+- Every starter nation has its OWN state bank: NATION_BANKS (constants/banking.ts) + a banking_institutions row with that country_id (migration 0118). A new nation needs both; tests/nationBanks.test.ts keeps them in step.
+- A person borrows from their motherland's bank; a company from the bank of its country_id. Never pick a bank from the client, and never fall back to Drennia's bank for another nation (LEGACY_BANK_ID is only a label for old rows).
+- What a bank can still lend comes ONLY from bankLending (banking.rules.ts) over bank.service principalOwedTo, which counts company AND personal loans, active AND defaulted. The liquidity check, the squeeze premium and the screens all read it.
+- Screens get bank numbers (base rate, money left to lend, facility rates and terms, personal loan terms, squeeze threshold/premium) ONLY from bankView (GET /banks, GET /banks/institution/...). Never write a rate, term, threshold or bank name into UI text.
+- Personal loans: quote (POST /banks/loan/personal/quote) and take both go through assessPersonalLoan → decidePersonalLoan (credit.rules.ts), so a quote is what take charges. The personal dossier's personalLoanLock is that same rule at PERSONAL_LOAN_MIN; the screen locks the card with it.
+- Loan results show on the page (role=status); no alert() popups in bank screens.
+
 ## Credit ratings (bank lending) — Operational Rules (DO NOT BREAK)
 - ONE rating rule: services/credit.rules.ts (rateCompany, ratePersonal, decideCompanyLoan), numbers in constants/credit.ts, tests in tests/credit.test.ts. Inputs come only from real rows via services/credit.service.ts (loadCompanyCredit: companyBalanceSheet + owed loans + active facilities + the last CREDIT_HISTORY_MONTHS arc reports; loadPersonalCredit). Never add an invented input (rescue floors, "% of assets" income, fixed character/margin/industry scores, net worth × factor collateral).
 - The dossier screens, POST /banks/loan/:companyId/quote and takeLoan all call the same assessCompanyLoan (bank.controller), so a quote's rate and payment are what take charges. The loan is priced on the rating WITH the new loan. takePersonalLoan rates live with ratePersonal, never from the last saved character_credit_ratings row (those rows are history only).

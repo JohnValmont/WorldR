@@ -5,9 +5,13 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  CompanyCreditInputs, decideCompanyLoan, maxBorrowByLeverage, MonthResult, PersonalCreditInputs,
+  CompanyCreditInputs, decideCompanyLoan, decidePersonalLoan, maxBorrowByLeverage, MonthResult, PersonalCreditInputs,
   rateCompany, ratePersonal, tierForScore, withNewLoan,
 } from '../src/api/services/credit.rules';
+import { personalLoanLimit } from '../src/api/services/banking.rules';
+import {
+  PERSONAL_LOAN_MAX, PERSONAL_LOAN_MIN, PERSONAL_LOAN_NET_WORTH_SHARE, PERSONAL_LOAN_REFUSED_RATINGS,
+} from '../src/api/constants/banking';
 import {
   COMPANY_FACTOR_WEIGHTS, CREDIT_MIN_HISTORY_MONTHS, MAX_POST_LOAN_LEVERAGE, MIN_DEBT_COVER_FOR_NEW_LOAN, NO_TRACK_RECORD_SCORE_CAP,
   PERSONAL_FACTOR_WEIGHTS, RATE_PREMIUM_BY_TIER, RATING_TIERS,
@@ -144,5 +148,32 @@ describe('People are rated on their real finances', () => {
   });
   it('a default makes it D', () => {
     assert.equal(ratePersonal(person({ owed: 50_000, monthlyPayment: 1_000, hasDefault: true })).tier, 'D');
+  });
+});
+
+describe('Personal loans: one rule for the quote and the loan', () => {
+  it('a sound person can borrow up to their limit, and not a dollar more', () => {
+    const p = person({ netWorth: 1_000_000 });
+    const limit = personalLoanLimit(p.netWorth);
+    assert.equal(limit / p.netWorth, Math.min(PERSONAL_LOAN_NET_WORTH_SHARE, PERSONAL_LOAN_MAX / p.netWorth));
+    assert.equal(decidePersonalLoan(p, limit, false).approved, true);
+    const over = decidePersonalLoan(p, limit + 1, false);
+    assert.equal(over.approved, false);
+    assert.equal(over.limit, limit, 'the screen is told the limit');
+  });
+  it('below the minimum is refused', () => {
+    assert.equal(decidePersonalLoan(person(), PERSONAL_LOAN_MIN - 1, false).approved, false);
+  });
+  it('one personal loan at a time', () => {
+    const d = decidePersonalLoan(person(), 10_000, true);
+    assert.equal(d.approved, false);
+    assert.match(d.reason ?? '', /already have a personal loan/);
+  });
+  it('no loan after a default, or at a refused rating', () => {
+    assert.equal(decidePersonalLoan(person({ owed: 10_000, monthlyPayment: 300, hasDefault: true }), 10_000, false).approved, false);
+    const broke = person({ netWorth: 100_000, cash: 0, owed: 2_000_000, monthlyPayment: 60_000, missedPayments: 1 });
+    const d = decidePersonalLoan(broke, 10_000, false);
+    assert.ok(PERSONAL_LOAN_REFUSED_RATINGS.includes(d.rating.tier), `expected a refused rating, got ${d.rating.tier}`);
+    assert.equal(d.approved, false);
   });
 });

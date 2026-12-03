@@ -5,7 +5,8 @@
 import {
   AMORTIZATION_TYPES, AmortizationType, BANK_DEFAULT_AFTER_MISSES, COMPANY_FACILITY_SPREAD, COMPANY_FACILITY_TYPES,
   COMPANY_LOAN_DEFAULT_TERM, COMPANY_LOAN_MAX_TERM, COMPANY_LOAN_MIN_TERM, CompanyFacilityType, LOAN_PROJECTION_MAX_MONTHS,
-  LOAN_SCHEDULE_YEAR_MONTHS, PERSONAL_LOAN_MAX, PERSONAL_LOAN_MIN, PERSONAL_LOAN_NET_WORTH_SHARE, TERM_FACILITY_FIXED_RATE,
+  LIQUIDITY_SQUEEZE_SHARE, LOAN_SCHEDULE_YEAR_MONTHS, PERSONAL_LOAN_MAX, PERSONAL_LOAN_MIN, PERSONAL_LOAN_NET_WORTH_SHARE,
+  TERM_FACILITY_FIXED_RATE,
 } from '../constants/banking';
 
 /** A whole-dollar amount from a request, or null if it isn't a positive finite number. */
@@ -33,6 +34,29 @@ export function parseTerm(v: unknown): number | null {
   const n = Number(v);
   if (!Number.isInteger(n) || n < COMPANY_LOAN_MIN_TERM || n > COMPANY_LOAN_MAX_TERM) return null;
   return n;
+}
+
+/** A bank's own money: its row in banking_institutions. */
+export interface BankCapital { deposits: number; treasury: number; reserveRatio: number }
+export interface BankLending {
+  totalAssets: number;
+  /** What the bank may lend in all: its money less the reserve it must hold. */
+  maxLendable: number;
+  /** Principal still owed to it, every loan counted (company and personal, active and defaulted). */
+  lent: number;
+  available: number;
+  /** available / totalAssets, the share the screens show and the squeeze is judged on. */
+  availableShare: number;
+  /** Below LIQUIDITY_SQUEEZE_SHARE the bank is short of money and company loans cost more. */
+  squeezed: boolean;
+}
+/** How much a bank can still lend. A defaulted loan's money is gone, so it still counts as lent. */
+export function bankLending(c: BankCapital, lent: number): BankLending {
+  const totalAssets = Math.max(0, c.deposits + c.treasury);
+  const maxLendable = totalAssets * (1 - c.reserveRatio);
+  const available = maxLendable - Math.max(0, lent);
+  const availableShare = totalAssets > 0 ? Math.max(0, available) / totalAssets : 0;
+  return { totalAssets, maxLendable, lent: Math.max(0, lent), available, availableShare, squeezed: availableShare < LIQUIDITY_SQUEEZE_SHARE };
 }
 
 /** Yearly rate of a company facility before risk premium. */
