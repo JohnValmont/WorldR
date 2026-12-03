@@ -264,7 +264,8 @@ export function Sparkline({ points, metric, color = T.accent, height = 34 }: { p
   return (
     <div style={{ width: '100%', height }} aria-hidden>
       <ResponsiveContainer width="100%" height="100%">
-        <AreaChart data={data} margin={{ top: 2, right: 0, bottom: 2, left: 0 }}>
+        {/* Decorative (aria-hidden): recharts' keyboard layer would make the hidden svg focusable. */}
+        <AreaChart data={data} margin={{ top: 2, right: 0, bottom: 2, left: 0 }} accessibilityLayer={false}>
           <defs>
             <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor={color} stopOpacity={0.35} />
