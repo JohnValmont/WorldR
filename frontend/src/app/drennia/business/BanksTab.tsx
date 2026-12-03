@@ -4,46 +4,24 @@ import BankPortal from './BankPortal';
 import LoanSchedule, { BankLoan, fetchMyLoans } from './LoanSchedule';
 import CreditFactors, { RATING_TONE } from './CreditFactors';
 import { Landmark, ArrowRight } from 'lucide-react';
+import { api, companyApi } from '@/lib/api';
 
-const T = {
-  bg: '#0B0D12',
-  panel: '#13161E',
-  panelSoft: '#1B1F29',
-  paper: '#1E1B14',
-  border: '#262B36',
-  borderGold: 'rgba(232,184,75,0.22)',
-  gold: '#E8B84B',
-  ivory: '#ECEAE4',
-  muted: '#A3A4AC',
-  faint: '#868994',
-  mint: '#4FB286',
-  steel: '#4B6382',
-  burgundy: '#8F3D3D',
-  red: '#D9625A',
-};
+export type GlobalSidebarTab = 'institutions' | 'profile' | 'debt';
 
-const BANKS = [
-  {
-    id: 'drennia-national',
-    name: 'State Bank of Drennia',
-    description: 'The central state banking authority. Provides foundational accounts, personal loans, and strictly regulated corporate facilities.',
-    color: '#4B6382',
-    accent: 'bg-[#4B6382]/10 border-[#4B6382]',
-    facilities: ['personal', 'executive', 'tla', 'growth', 'distressed'] // Combining facilities for now since it's the only bank
-  }
-];
-
-type GlobalSidebarTab = 'institutions' | 'profile' | 'debt';
-
-export default function BanksTab({ company, playerCash, onRefresh }: { company: any, playerCash: number, onRefresh?: () => void }) {
+/**
+ * Banks: the player's nation's state bank (GET /banks), their credit profile and
+ * every loan they owe. Every figure, rate and limit comes from the server.
+ */
+export default function BanksTab({ company, onRefresh }: { company: any, playerCash?: number, onRefresh?: () => void }) {
   const [activeSidebarTab, setActiveSidebarTab] = useState<GlobalSidebarTab>('institutions');
   const [selectedBankId, setSelectedBankId] = useState<string | null>(null);
-  
+
   const [personalDossier, setPersonalDossier] = useState<any>(null);
   const [corporateDossier, setCorporateDossier] = useState<any>(null);
-  const [institutionData, setInstitutionData] = useState<any>(null);
+  // The banks the player can borrow from, with their money and loan terms.
+  const [banks, setBanks] = useState<any[]>([]);
+  const [banksError, setBanksError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   // Every bank loan the player owes, personal and company (GET /banks/loans).
   const [loans, setLoans] = useState<BankLoan[]>([]);
@@ -56,6 +34,24 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
       setLoansError(err?.response?.data?.error || 'Could not load your loans. Try again in a moment.');
     });
 
+  const reloadBanks = () => api.get('/banks')
+    .then(res => { setBanks(res.data?.banks || []); setBanksError(null); })
+    .catch(err => {
+      console.error('Failed to load banks:', err);
+      setBanksError(err?.response?.data?.error || 'Could not load the banks. Try again in a moment.');
+    });
+
+  const reloadPersonal = () => api.get('/banks/dossier/personal')
+    .then(res => setPersonalDossier(res.data))
+    .catch(err => console.error('Failed to load personal dossier:', err));
+
+  const reloadCorporate = (companyId: string) => api.get(`/banks/dossier/${companyId}`)
+    .then(res => { setCorporateDossier(res.data); setLoadError(null); })
+    .catch(err => {
+      console.error('Failed to load corporate dossier:', err);
+      setLoadError(err?.response?.data?.error || 'Backend failed to return portfolio data.');
+    });
+
   const [myCompanies, setMyCompanies] = useState<any[]>([]);
   const [activeCompany, setActiveCompany] = useState<any>(company);
 
@@ -66,157 +62,88 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
   }, [company, activeCompany]);
 
   useEffect(() => {
-    import('@/lib/api').then(({ companyApi }) => {
-      if (companyApi) {
-        companyApi.getMy().then(res => {
-          const list = res.data.filter((c: any) => c.industry_id !== 'finance' && c.status !== 'DELETED' && !c.name?.includes('[DELETED'));
-          setMyCompanies(list);
-          // The Business page clears its selected company on every tab but Companies, so
-          // `company` is usually null here. Borrow for the player's operating company (a
-          // character has at most one); the "Borrowing for" picker can still change it.
-          setActiveCompany((prev: any) => prev || list[0] || null);
-        }).catch(err => console.error(err));
-      }
-    });
+    companyApi.getMy().then(res => {
+      const list = res.data.filter((c: any) => c.industry_id !== 'finance' && c.status !== 'DELETED' && !c.name?.includes('[DELETED'));
+      setMyCompanies(list);
+      // The Business page clears its selected company on every tab but Companies, so
+      // `company` is usually null here. Borrow for the player's operating company (a
+      // character has at most one); the "Borrowing for" picker can still change it.
+      setActiveCompany((prev: any) => prev || list[0] || null);
+    }).catch(err => console.error(err));
   }, []);
 
   useEffect(() => {
     let mounted = true;
     setLoading(true);
-    
-    import('@/lib/api').then(({ api }) => {
-      const promises = [];
-      
-      // Always fetch personal
-      promises.push(
-        api.get('/banks/dossier/personal').then(res => {
-          if (mounted) setPersonalDossier(res.data);
-        }).catch(err => {
-          console.error('Failed to load personal dossier:', err);
-        })
-      );
-
-      // Fetch corporate if company exists
-      if (activeCompany && activeCompany.id) {
-        promises.push(
-          api.get(`/banks/dossier/${activeCompany.id}`).then(res => {
-            if (mounted) setCorporateDossier(res.data);
-          }).catch(err => {
-            console.error('Failed to load corporate dossier:', err);
-            if (mounted) setLoadError(err?.response?.data?.error || 'Backend failed to return portfolio data.');
-          })
-        );
-      }
-
-      // Loans owed by the player and every company they own.
-      promises.push(reloadLoans());
-
-      // Fetch institution data
-      promises.push(
-        api.get('/banks/institution/drennia-national').then(res => {
-          if (mounted) setInstitutionData(res.data);
-        }).catch(err => {
-          console.error('Failed to load institution data:', err);
-        })
-      );
-
-      Promise.all(promises).then(() => {
-        if (mounted) setLoading(false);
-      });
-    });
-
+    if (!activeCompany?.id) setCorporateDossier(null);
+    Promise.all([
+      reloadPersonal(),
+      activeCompany?.id ? reloadCorporate(activeCompany.id) : Promise.resolve(),
+      reloadLoans(),
+      reloadBanks(),
+    ]).then(() => { if (mounted) setLoading(false); });
     return () => { mounted = false; };
   }, [activeCompany?.id]);
 
-  const handleTakeLoan = async (type: 'personal' | 'corporate', facilityType: string, amount: number) => {
-    if (isSubmitting) return;
-    setIsSubmitting(true);
-    try {
-      const { api } = await import('@/lib/api');
-      let res;
-      if (type === 'personal') {
-        res = await api.post(`/banks/loan/personal/take`, { facilityType, principalAmount: amount });
-      } else {
-        res = await api.post(`/banks/loan/${activeCompany.id}/take`, { facilityType, principalAmount: amount });
-      }
-      alert(`Loan Secured! Monthly Payment: $${res.data.monthlyPayment}`);
-      if (onRefresh) onRefresh();
-      
-      // Re-fetch dossier
-      if (type === 'personal') {
-        const pd = await api.get('/banks/dossier/personal');
-        setPersonalDossier(pd.data);
-      } else {
-        const cd = await api.get(`/banks/dossier/${activeCompany.id}`);
-        setCorporateDossier(cd.data);
-      }
-      await reloadLoans();
-      
-    } catch (e: any) {
-      console.error('Loan application error:', e);
-      alert(e.response?.data?.error || e.message);
-    } finally {
-      setIsSubmitting(false);
-    }
-  };
-
-  const getRatingColor = (tier: string) => {
-    if (['AAA', 'AA', 'A'].includes(tier)) return T.mint;
-    if (['BBB', 'BB', 'B'].includes(tier)) return T.gold;
-    return T.red;
+  // After a loan is paid out: the cash, the ratings, the loans and the bank's money all changed.
+  const refreshAfterLoan = async () => {
+    await Promise.all([
+      reloadPersonal(),
+      activeCompany?.id ? reloadCorporate(activeCompany.id) : Promise.resolve(),
+      reloadLoans(),
+      reloadBanks(),
+    ]);
+    onRefresh?.();
   };
 
   if (loading) {
     return (
-      <div className="flex h-full items-center justify-center w-full min-h-[500px] bg-[#0B0D12]">
+      <div role="status" className="flex h-full items-center justify-center w-full min-h-[500px]">
         <div className="flex flex-col items-center gap-4 animate-pulse">
-          <Landmark size={32} className="text-terminal-amber opacity-50" />
-          <div className="text-[11px] text-zinc-500 uppercase tracking-widest">Accessing Financial District...</div>
+          <Landmark size={32} className="text-accent" aria-hidden />
+          <div className="text-[11px] text-ink-dim uppercase tracking-widest">Loading the bank…</div>
         </div>
       </div>
     );
   }
 
+  const selectedBank = banks.find(b => b.id === selectedBankId) || null;
+  const homeBankName: string | null = banks[0]?.name ?? null;
+
   // Handle sub-routing
   const renderContent = () => {
     if (activeSidebarTab === 'institutions') {
-      if (selectedBankId) {
+      if (selectedBank) {
         return (
-          <BankPortal 
-            bank={BANKS.find(b => b.id === selectedBankId)!} 
+          <BankPortal
+            bank={selectedBank}
             company={activeCompany}
-            playerCash={playerCash}
             personalDossier={personalDossier}
             corporateDossier={corporateDossier}
-            institutionData={institutionData}
             loadError={loadError}
             loans={loans}
             loansError={loansError}
             onBack={() => { setSelectedBankId(null); reloadLoans(); }}
-            onTakeLoan={handleTakeLoan}
-            isSubmitting={isSubmitting}
-            getRatingColor={getRatingColor}
-            myCompanies={myCompanies}
-            onSelectCompany={(cId: string) => {
-               const c = myCompanies.find(x => x.id === cId);
-               if (c) setActiveCompany(c);
-            }}
+            onLoanTaken={refreshAfterLoan}
           />
         );
       } else {
         return (
-          <FinancialDistrict 
-            banks={BANKS}
+          <FinancialDistrict
+            banks={banks}
+            error={banksError}
+            onRetry={reloadBanks}
             onSelectBank={setSelectedBankId}
           />
         );
       }
     }
-    
+
     if (activeSidebarTab === 'profile') {
       return (
-        <FinancialProfile 
+        <FinancialProfile
           company={activeCompany}
+          bankName={homeBankName}
           personalDossier={personalDossier}
           corporateDossier={corporateDossier}
           loadError={loadError}
@@ -242,10 +169,10 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
             <LoanSchedule
               loans={loans}
               emptyMessage="When you or one of your companies borrows from a bank, each loan appears here with what is left to pay, the monthly payment and when it ends."
-              emptyAction={{
+              emptyAction={banks[0] ? {
                 label: 'Open a bank',
-                onClick: () => { setActiveSidebarTab('institutions'); setSelectedBankId(BANKS[0].id); },
-              }}
+                onClick: () => { setActiveSidebarTab('institutions'); setSelectedBankId(banks[0].id); },
+              } : undefined}
             />
           )}
         </div>
@@ -320,43 +247,50 @@ export default function BanksTab({ company, playerCash, onRefresh }: { company: 
 // ─────────────────────────────────────────────────────────────────────────────
 // INSTITUTIONS MARKETPLACE (FINANCIAL DISTRICT)
 // ─────────────────────────────────────────────────────────────────────────────
-function FinancialDistrict({ banks, onSelectBank }: any) {
+function FinancialDistrict({ banks, error, onRetry, onSelectBank }: { banks: any[]; error: string | null; onRetry: () => void; onSelectBank: (id: string) => void }) {
   return (
     <div className="flex flex-col animate-slide-in w-full pb-10 pt-5 md:pt-0 md:pl-8 space-y-8">
-      
       <div>
-        <h2 className="font-serif text-2xl font-bold text-zinc-100 mb-2">Banking Institutions</h2>
-        <p className="text-sm text-zinc-400">Select an institution to view their specific lending facilities and requirements.</p>
+        <h2 className="font-serif text-2xl font-bold text-ink mb-2">Banks</h2>
+        <p className="text-sm text-ink-dim">You borrow from your nation&apos;s state bank: personal loans for you, and loans for companies based in your nation.</p>
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {banks.map((bank: any) => (
-          <div 
-            key={bank.id} 
-            className="bg-[#13161E] border border-zinc-800 rounded-lg p-6 hover:border-zinc-600 transition-colors cursor-pointer group relative overflow-hidden flex flex-col"
-            onClick={() => onSelectBank(bank.id)}
-          >
-            {/* Hover flare */}
-            <div className="absolute -inset-10 opacity-0 group-hover:opacity-10 transition-opacity pointer-events-none" style={{ background: `radial-gradient(circle, ${bank.color} 0%, transparent 70%)` }} />
-            
-            <div className="flex items-center gap-3 mb-4 relative z-10">
-              <div className="w-10 h-10 rounded bg-[#1E1B14] border border-zinc-800 flex items-center justify-center shadow-inner" style={{ color: bank.color }}>
-                <Landmark size={20} />
-              </div>
-              <div className="font-serif font-bold text-zinc-100 text-lg leading-tight">{bank.name}</div>
-            </div>
-            
-            <div className="text-xs text-zinc-400 mb-6 flex-1 relative z-10 leading-relaxed">
-              {bank.description}
-            </div>
-            
-            <div className="pt-4 border-t border-zinc-800/50 flex justify-between items-center relative z-10">
-              <span className="text-[10px] uppercase text-zinc-500">Enter Portal</span>
-              <ArrowRight size={14} className="text-zinc-600 group-hover:text-zinc-300 transition-colors transform group-hover:translate-x-1" />
-            </div>
-          </div>
-        ))}
-      </div>
+      {error ? (
+        <div role="alert" className="bg-surface border border-line rounded-card p-6 flex flex-wrap items-center justify-between gap-3">
+          <span className="text-sm text-bad">{error}</span>
+          <button type="button" onClick={onRetry} className="btn-secondary text-xs px-3 py-1.5">Try again</button>
+        </div>
+      ) : banks.length === 0 ? (
+        <p className="bg-surface border border-line rounded-card p-6 text-sm text-ink-dim">Your nation has no bank open yet.</p>
+      ) : (
+        <ul className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+          {banks.map((bank: any) => (
+            <li key={bank.id}>
+              <button
+                type="button"
+                onClick={() => onSelectBank(bank.id)}
+                className="group flex h-full w-full flex-col rounded-card border border-line bg-surface p-6 text-left transition-colors hover:border-line-strong"
+              >
+                <div className="flex items-center gap-3 mb-4">
+                  <div className="w-10 h-10 shrink-0 rounded-control bg-raised border border-line flex items-center justify-center text-accent">
+                    <Landmark size={20} aria-hidden />
+                  </div>
+                  <div className="font-serif font-bold text-ink text-lg leading-tight">{bank.name}</div>
+                </div>
+                {bank.description && <p className="text-[13px] text-ink-dim mb-4 leading-relaxed">{bank.description}</p>}
+                <dl className="mb-6 flex-1 space-y-1 text-[12px]">
+                  <div className="flex justify-between"><dt className="text-ink-faint">Base rate</dt><dd className="font-mono text-ink">{pct(bank.baseRate)}</dd></div>
+                  <div className="flex justify-between"><dt className="text-ink-faint">Money left to lend</dt><dd className="font-mono text-ink">{billions(bank.availableLiquidity)}</dd></div>
+                </dl>
+                <div className="pt-4 border-t border-line flex justify-between items-center">
+                  <span className="text-[11px] uppercase tracking-[0.12em] text-ink-dim">Open the bank</span>
+                  <ArrowRight size={14} className="text-ink-faint group-hover:text-ink transition-colors transform group-hover:translate-x-1" aria-hidden />
+                </div>
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }
@@ -364,7 +298,7 @@ function FinancialDistrict({ banks, onSelectBank }: any) {
 // ─────────────────────────────────────────────────────────────────────────────
 // FINANCIAL PROFILE
 // ─────────────────────────────────────────────────────────────────────────────
-function FinancialProfile({ company, personalDossier, corporateDossier, loadError, loans, loansError }: any) {
+function FinancialProfile({ company, bankName, personalDossier, corporateDossier, loadError, loans, loansError }: any) {
   // Every figure here comes from the bank's dossiers, which read real rows (cash, net
   // worth, book value, company debt, loans still owed). Players read every number as
   // a fact, so a missing figure is left out with a line saying when it will appear;
@@ -379,7 +313,7 @@ function FinancialProfile({ company, personalDossier, corporateDossier, loadErro
     <div className="flex w-full animate-slide-in flex-col gap-6 pb-10 pt-5 md:pl-8 md:pt-0">
       <div>
         <h2 className="mb-1 font-serif text-2xl font-bold text-ink">Credit profile</h2>
-        <p className="text-[14px] text-ink-dim">What the State Bank sees when you ask for a loan. Figures are from your accounts as they stand now.</p>
+        <p className="text-[14px] text-ink-dim">What {bankName || 'your nation\'s bank'} sees when you ask for a loan. Figures are from your accounts as they stand now.</p>
       </div>
 
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
@@ -535,6 +469,9 @@ function LoanList({ loans, error, empty }: { loans: BankLoan[]; error: string | 
   );
 }
 
+const pct = (r: number) => `${(Number(r) * 100).toFixed(2)}%`;
+const billions = (v: number) => `$${(Number(v) / 1e9).toFixed(2)}B`;
+
 function money(v: unknown): string {
   const n = Math.round(Number(v) || 0);
   return `${n < 0 ? '−' : ''}$${Math.abs(n).toLocaleString('en-US')}`;
@@ -543,4 +480,3 @@ const owed = (loans: BankLoan[]) => loans.reduce((s, l) => s + l.remaining, 0);
 // A defaulted loan is still owed, but the bank no longer collects a monthly payment on it.
 const monthly = (loans: BankLoan[]) => loans.filter(l => l.status !== 'defaulted').reduce((s, l) => s + l.monthlyPayment, 0);
 
-// BankPortal moved to BankPortal.tsx

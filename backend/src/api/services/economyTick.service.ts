@@ -9,7 +9,7 @@ import { loanStateFromRow, settleMonth } from './banking.rules';
  * 1. P2P loan payments — amortized monthly payment borrower -> lender.
  *    Insufficient cash = missed payment; 2 missed payments = default.
  * 1b. Bank loans (company facilities and personal loans) — interest plus
- *    principal to the State Bank (banking.rules settleMonth). A missed month
+ *    principal to the lending state bank (banking.rules settleMonth). A missed month
  *    adds the interest to the debt; BANK_DEFAULT_AFTER_MISSES in a row = default.
  * 2. Dividends — companies with a payout policy distribute payout% of this
  *    month's positive profit pro-rata across the cap table into character cash.

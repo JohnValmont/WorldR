@@ -4,17 +4,21 @@ import { Request, Response, NextFunction } from 'express';
 import { db } from '../../config/database';
 import { randomUUID } from 'crypto';
 import {
-  AmortizationType, BANK_DEFAULT_AFTER_MISSES, BANK_ID, COMPANY_LOAN_MAX_TERM, COMPANY_LOAN_MIN_TERM, CompanyFacilityType,
-  DEFAULT_BASE_RATE, LIQUIDITY_SQUEEZE_PREMIUM, LIQUIDITY_SQUEEZE_SHARE, MANUFACTURING_RATE_DISCOUNT,
-  PERSONAL_LOAN_MIN, PERSONAL_LOAN_REFUSED_RATINGS, PERSONAL_LOAN_SPREAD, PERSONAL_LOAN_TERM_MONTHS,
+  AmortizationType, BANK_DEFAULT_AFTER_MISSES, COMPANY_LOAN_MAX_TERM, COMPANY_LOAN_MIN_TERM, CompanyFacilityType,
+  LEGACY_BANK_ID, LIQUIDITY_SQUEEZE_PREMIUM, MANUFACTURING_RATE_DISCOUNT, PERSONAL_LOAN_MIN, PERSONAL_LOAN_SPREAD, PERSONAL_LOAN_TERM_MONTHS,
 } from '../constants/banking';
 import {
   facilityBaseRate, isCompanyFacility, loanStateFromRow, LoanKind, monthlyPayment, parseAmortization, parseLoanAmount, parseTerm,
-  personalLoanAllowed, personalLoanLimit, projectLoan,
+  personalLoanLimit, projectLoan,
 } from '../services/banking.rules';
-import { CreditRating, decideCompanyLoan, LoanDecision, maxBorrowByLeverage, rateCompany, ratePersonal } from '../services/credit.rules';
+import {
+  CreditRating, decideCompanyLoan, decidePersonalLoan, LoanDecision, maxBorrowByLeverage, PersonalLoanDecision, rateCompany,
+} from '../services/credit.rules';
 import { loadCompanyCredit, loadPersonalCredit } from '../services/credit.service';
+import { BankState, bankRowForCountry, bankState, bankStateForCountry, bankView } from '../services/bank.service';
 import { CREDIT_MIN_HISTORY_MONTHS, MAX_POST_LOAN_LEVERAGE } from '../constants/credit';
+
+const NO_BANK = { status: 503, body: { error: 'Your nation has no bank open yet.' } };
 
 /**
  * One bank loan as the loan screens show it. Defaulted loans are listed (still
@@ -28,8 +32,8 @@ function loanView(row: any, kind: LoanKind, bankNames: Map<string, string>) {
     borrower: kind,
     companyId: kind === 'company' ? String(row.borrower_id) : null,
     companyName: kind === 'company' ? (row.company_name ?? null) : null,
-    bankId: row.bank_id ?? BANK_ID,
-    bankName: bankNames.get(row.bank_id ?? BANK_ID) ?? 'State Bank',
+    bankId: row.bank_id ?? LEGACY_BANK_ID,
+    bankName: bankNames.get(row.bank_id ?? LEGACY_BANK_ID) ?? 'State bank',
     facilityType: String(row.facility_type),
     principal: Number(row.principal_amount),
     remaining: Number(row.remaining_principal),
@@ -93,35 +97,27 @@ export class BankController {
     }
   }
 
+  // ── GET /banks ─────────────────────────────────────────────────────────────
+  // The banks the player can borrow from: their own nation's state bank, with its
+  // money, rates and loan terms (bank.service bankView). Read-only.
+  static async listBanks(req: Request, res: Response, next: NextFunction) {
+    try {
+      const character = await getActiveCharacter(req.user!.id);
+      if (!character) return res.status(404).json({ error: 'Character not found' });
+      const state = await bankStateForCountry(db, character.motherland_country_id);
+      res.json({ banks: state ? [bankView(state)] : [] });
+    } catch (error) {
+      next(error);
+    }
+  }
+
   // ── GET /banks/institution/:bankId ─────────────────────────────────────────
+  // Any bank's public figures (reads may look at another nation's bank).
   static async getInstitutionData(req: Request, res: Response, next: NextFunction) {
     try {
-      const { bankId } = req.params;
-      const bank = await db('banking_institutions').where({ id: bankId }).first();
+      const bank = await db('banking_institutions').where({ id: req.params.bankId }).first();
       if (!bank) return res.status(404).json({ error: 'Bank not found' });
-
-      const deposits = Number(bank.total_deposits);
-      const treasury = Number(bank.base_treasury_injection);
-      const rr = Number(bank.reserve_requirement_ratio);
-
-      const totalAssets = deposits + treasury;
-      const reserveRequired = totalAssets * rr;
-
-      const loans = await db('banking_active_loans')
-        .where({ bank_id: bankId, status: 'ACTIVE' })
-        .sum('remaining_principal as total_lent');
-
-      const totalLent = Number(loans[0]?.total_lent || 0);
-      const maxLendable = totalAssets - reserveRequired;
-      const availableLiquidity = maxLendable - totalLent;
-
-      res.json({
-        id: bank.id,
-        name: bank.name,
-        totalAssets,
-        availableLiquidity,
-        baseLendingRate: Number(bank.base_lending_rate),
-      });
+      res.json(bankView(await bankState(db, bank)));
     } catch (error) {
       next(error);
     }
@@ -143,7 +139,7 @@ export class BankController {
 
       const [credit, bank] = await Promise.all([
         loadCompanyCredit(db, companyId),
-        db('banking_institutions').where({ id: BANK_ID }).first(),
+        bankRowForCountry(db, company.country_id),
       ]);
       const rating = rateCompany(credit.inputs);
       await saveRatingHistory('company_credit_ratings', 'company_id', companyId, rating);
@@ -168,7 +164,9 @@ export class BankController {
           minHistoryMonths: CREDIT_MIN_HISTORY_MONTHS,
         },
         activeLoans: credit.owedLoans,
-        baseRate: bank ? Number(bank.base_lending_rate) : DEFAULT_BASE_RATE,
+        // The bank this company borrows from (the bank of the nation it is in).
+        bankId: bank?.id ?? null,
+        baseRate: bank ? Number(bank.base_lending_rate) : null,
       });
     } catch (error) {
       next(error);
@@ -221,7 +219,7 @@ export class BankController {
 
         await trx('company_finances').where({ company_id: companyId }).increment('available_cash', principalAmount);
         await trx('banking_active_loans').insert({
-          bank_id: BANK_ID,
+          bank_id: assessed.bankId,
           borrower_type: 'company',
           borrower_id: companyId,
           facility_type: facilityType,
@@ -263,9 +261,11 @@ export class BankController {
 
       const [credit, bank] = await Promise.all([
         loadPersonalCredit(db, character.id),
-        db('banking_institutions').where({ id: BANK_ID }).first(),
+        bankRowForCountry(db, character.motherland_country_id),
       ]);
-      const rating = ratePersonal(credit.inputs);
+      // Asked at the smallest loan: if even that is refused, the screen locks the personal loan with this reason.
+      const decision = decidePersonalLoan(credit.inputs, PERSONAL_LOAN_MIN, credit.owedLoans.length > 0);
+      const rating = decision.rating;
       await saveRatingHistory('character_credit_ratings', 'character_id', character.id, rating);
 
       res.json({
@@ -278,9 +278,13 @@ export class BankController {
           owed: credit.inputs.owed,
           monthlyPayment: credit.inputs.monthlyPayment,
         },
-        baseRate: bank ? Number(bank.base_lending_rate) : DEFAULT_BASE_RATE,
+        // The bank this person borrows from (their own nation's).
+        bankId: bank?.id ?? null,
+        baseRate: bank ? Number(bank.base_lending_rate) : null,
         // What the bank will lend you personally, and what you owe it.
         personalLoanLimit: personalLoanLimit(credit.inputs.netWorth),
+        hasPersonalLoan: credit.owedLoans.length > 0,
+        personalLoanLock: !bank ? 'Your nation has no bank open yet.' : decision.approved ? null : decision.reason,
         activeLoans: credit.owedLoans,
       });
     } catch (error) {
@@ -288,9 +292,28 @@ export class BankController {
     }
   }
 
+  // ── POST /banks/loan/personal/quote ───────────────────────────────────────
+  // Read-only: what the bank would decide for this personal loan, with the same
+  // rules takePersonalLoan applies (assessPersonalLoan). Nothing is written.
+  static async quotePersonalLoan(req: Request, res: Response, next: NextFunction) {
+    try {
+      const principalAmount = parseLoanAmount(req.body?.principalAmount);
+      if (principalAmount === null) return res.status(400).json({ error: 'Enter a loan amount in whole dollars above zero.' });
+      const character = await getActiveCharacter(req.user!.id);
+      if (!character) return res.status(404).json({ error: 'Character not found' });
+
+      const assessed = await assessPersonalLoan(db, character, principalAmount);
+      if ('status' in assessed) return res.status(assessed.status).json(assessed.body);
+      res.json(personalQuoteView(assessed));
+    } catch (error) {
+      next(error);
+    }
+  }
+
   // ── POST /banks/loan/personal/take ────────────────────────────────────────
-  // One personal loan at a time, capped by net worth (constants/banking.ts).
-  // Cash and loan are written together; the economy tick collects repayments.
+  // One personal loan at a time, capped by net worth (constants/banking.ts), from
+  // the player's own nation's bank. Cash and loan are written together with the
+  // player's balance locked; the economy tick collects repayments.
   static async takePersonalLoan(req: Request, res: Response, next: NextFunction) {
     try {
       const facilityType = req.body?.facilityType ?? 'personal';
@@ -305,49 +328,88 @@ export class BankController {
         const finances = await trx('character_finances').where({ character_id: character.id }).forUpdate().first();
         if (!finances) return { status: 404, body: { error: 'Character finances not found' } };
 
-        // The rating as it stands now, from the same rule the Banks screen shows
-        // (it used to read the last rating saved by opening that screen).
-        const credit = await loadPersonalCredit(trx, character.id);
-        if (credit.inputs.hasDefault) return { status: 400, body: { error: 'The bank will not lend to you after a default.' } };
-        const rating = ratePersonal(credit.inputs);
-        if (PERSONAL_LOAN_REFUSED_RATINGS.includes(rating.tier)) {
-          return { status: 400, body: { error: `Your credit rating is ${rating.tier}; the bank does not make personal loans at that rating.` } };
-        }
-        if (credit.owedLoans.length) return { status: 400, body: { error: 'You already have a personal loan. Repay it first.' } };
-
-        const { ok, limit } = personalLoanAllowed(principalAmount, Number(finances.net_worth || 0));
-        if (!ok) {
-          return { status: 400, body: { error: limit < PERSONAL_LOAN_MIN
-            ? 'Your net worth is too low for a personal loan.'
-            : `You can borrow $${PERSONAL_LOAN_MIN.toLocaleString('en-US')} to $${limit.toLocaleString('en-US')}.` } };
-        }
-
-        const bank = await trx('banking_institutions').where({ id: BANK_ID }).first();
-        const interestRate = Number(bank?.base_lending_rate ?? DEFAULT_BASE_RATE) + PERSONAL_LOAN_SPREAD;
-        const pmt = monthlyPayment(principalAmount, interestRate, PERSONAL_LOAN_TERM_MONTHS);
+        // The rating as it stands now, from the same rule the quote and the Banks
+        // screen use (it used to read the last rating saved by opening that screen).
+        const assessed = await assessPersonalLoan(trx, character, principalAmount);
+        if ('status' in assessed) return assessed;
+        if (!assessed.decision.approved) return { status: 400, body: { error: assessed.decision.reason } };
 
         await trx('character_finances').where({ character_id: character.id }).increment('cash_in_hand', principalAmount);
         await trx('character_debt_facilities').insert({
           id: randomUUID(),
           character_id: character.id,
-          bank_id: BANK_ID,
+          bank_id: assessed.bankId,
           facility_type: 'personal',
           principal_amount: principalAmount,
           remaining_principal: principalAmount,
-          interest_rate: interestRate,
+          interest_rate: assessed.interestRate,
           term_months: PERSONAL_LOAN_TERM_MONTHS,
           months_remaining: PERSONAL_LOAN_TERM_MONTHS,
-          monthly_payment: pmt,
+          monthly_payment: assessed.monthlyPayment,
           missed_payments: 0,
           status: 'active',
         });
-        return { status: 200, body: { message: 'Personal loan secured successfully.', monthlyPayment: pmt } };
+        return { status: 200, body: { message: 'Personal loan secured successfully.', monthlyPayment: assessed.monthlyPayment, interestRate: assessed.interestRate } };
       });
       return res.status(outcome.status).json(outcome.body);
     } catch (error) {
       next(error);
     }
   }
+}
+
+// ── Personal loan assessment (shared by quote and take) ──────────────────────
+
+interface PersonalLoanAssessment {
+  decision: PersonalLoanDecision;
+  bankId: string;
+  baseRate: number;
+  interestRate: number;
+  monthlyPayment: number;
+  termMonths: number;
+}
+
+/**
+ * Everything the bank checks before a personal loan: the borrower's own nation
+ * has a bank with the money, and decidePersonalLoan (rating, one loan at a time,
+ * the net-worth limit).
+ */
+async function assessPersonalLoan(
+  conn: Knex | Knex.Transaction, character: any, principalAmount: number,
+): Promise<PersonalLoanAssessment | { status: number; body: { error: string } }> {
+  const [credit, bank] = await Promise.all([
+    loadPersonalCredit(conn, character.id),
+    bankStateForCountry(conn, character.motherland_country_id),
+  ]);
+  if (!bank) return NO_BANK;
+  const decision = decidePersonalLoan(credit.inputs, principalAmount, credit.owedLoans.length > 0);
+  if (decision.approved && principalAmount > bank.lending.available) {
+    decision.approved = false;
+    decision.reason = 'The bank does not have enough money to fund this loan.';
+  }
+  const interestRate = bank.baseRate + PERSONAL_LOAN_SPREAD;
+  return {
+    decision,
+    bankId: bank.id,
+    baseRate: bank.baseRate,
+    interestRate,
+    monthlyPayment: monthlyPayment(principalAmount, interestRate, PERSONAL_LOAN_TERM_MONTHS),
+    termMonths: PERSONAL_LOAN_TERM_MONTHS,
+  };
+}
+
+function personalQuoteView(a: PersonalLoanAssessment) {
+  return {
+    approved: a.decision.approved,
+    reason: a.decision.reason,
+    maxPrincipal: a.decision.limit,
+    rating: a.decision.rating,
+    baseRate: a.baseRate,
+    adjustments: [{ label: 'Personal loan', rate: PERSONAL_LOAN_SPREAD }],
+    interestRate: a.interestRate,
+    monthlyPayment: a.monthlyPayment,
+    termMonths: a.termMonths,
+  };
 }
 
 // ── Company loan assessment (shared by quote and take) ───────────────────────
@@ -373,6 +435,7 @@ function parseCompanyLoanRequest(body: any): CompanyLoanRequest | { error: strin
 
 interface CompanyLoanAssessment {
   decision: LoanDecision;
+  bankId: string;
   interestRate: number;
   monthlyPayment: number;
   baseRate: number;
@@ -381,37 +444,37 @@ interface CompanyLoanAssessment {
 
 /**
  * Everything the bank checks before a company loan: ownership, an existing
- * facility of the same type, the bank's own money, and the company's rating and
- * debt limit with the new loan counted (credit.rules decideCompanyLoan).
+ * facility of the same type, the money of the bank of the company's nation, and
+ * the company's rating and debt limit with the new loan counted
+ * (credit.rules decideCompanyLoan).
  */
 async function assessCompanyLoan(
   conn: Knex | Knex.Transaction, companyId: string, characterId: string, r: CompanyLoanRequest,
 ): Promise<CompanyLoanAssessment | { status: number; body: { error: string } }> {
-  const [company, existing, bank, lent, credit] = await Promise.all([
+  const [company, existing, credit] = await Promise.all([
     conn('companies').where({ id: companyId }).first(),
     conn('banking_active_loans').where({ borrower_type: 'company', borrower_id: companyId, facility_type: r.facilityType, status: 'ACTIVE' }).first(),
-    conn('banking_institutions').where({ id: BANK_ID }).first(),
-    conn('banking_active_loans').where({ bank_id: BANK_ID, status: 'ACTIVE' }).sum('remaining_principal as total_lent'),
     loadCompanyCredit(conn, companyId),
   ]);
   if (!company) return { status: 404, body: { error: 'Company not found' } };
   if (company.owner_character_id !== characterId) return { status: 403, body: { error: 'Unauthorized' } };
   if (existing) return { status: 400, body: { error: 'You already have an active facility of this type.' } };
-  if (!bank) return { status: 503, body: { error: 'The bank is closed.' } };
+  const bank: BankState | undefined = await bankStateForCountry(conn, company.country_id);
+  if (!bank) return NO_BANK;
+  if (r.principalAmount > bank.lending.available) return { status: 400, body: { error: 'The bank does not have enough money to fund this loan.' } };
 
-  const bankAssets = Number(bank.total_deposits) + Number(bank.base_treasury_injection);
-  const available = bankAssets - bankAssets * Number(bank.reserve_requirement_ratio) - Number(lent[0]?.total_lent || 0);
-  if (r.principalAmount > available) return { status: 400, body: { error: 'The bank does not have enough money to fund this loan.' } };
-
-  const baseRate = facilityBaseRate(r.facilityType, Number(bank.base_lending_rate));
+  const baseRate = facilityBaseRate(r.facilityType, bank.baseRate);
   const estimate = monthlyPayment(r.principalAmount, baseRate, r.term, r.amortizationType);
   const decision = decideCompanyLoan(credit.inputs, r.principalAmount, estimate);
 
   const adjustments: { label: string; rate: number }[] = [{ label: `Rating ${decision.rating.tier}`, rate: decision.ratePremium }];
-  if (bankAssets > 0 && available / bankAssets < LIQUIDITY_SQUEEZE_SHARE) adjustments.push({ label: 'The bank is short of money', rate: LIQUIDITY_SQUEEZE_PREMIUM });
+  if (bank.lending.squeezed) adjustments.push({ label: 'The bank is short of money', rate: LIQUIDITY_SQUEEZE_PREMIUM });
   if (company.industry_id === 'manufacturing') adjustments.push({ label: 'Car maker discount', rate: -MANUFACTURING_RATE_DISCOUNT });
   const interestRate = baseRate + adjustments.reduce((s, a) => s + a.rate, 0);
-  return { decision, interestRate, monthlyPayment: monthlyPayment(r.principalAmount, interestRate, r.term, r.amortizationType), baseRate, adjustments };
+  return {
+    decision, bankId: bank.id, interestRate, baseRate, adjustments,
+    monthlyPayment: monthlyPayment(r.principalAmount, interestRate, r.term, r.amortizationType),
+  };
 }
 
 function quoteView(a: CompanyLoanAssessment) {

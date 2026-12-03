@@ -11,6 +11,8 @@ import {
   NO_HISTORY_FACTOR_SCORE, NO_TRACK_RECORD_SCORE_CAP, PERSONAL_COVER_BANDS, PERSONAL_FACTOR_WEIGHTS,
   RATE_PREMIUM_BY_TIER, RATING_TIERS, RECORD_BANDS, RatingTier,
 } from '../constants/credit';
+import { PERSONAL_LOAN_MIN, PERSONAL_LOAN_REFUSED_RATINGS } from '../constants/banking';
+import { personalLoanAllowed } from './banking.rules';
 
 export interface RatingFactor {
   key: string;
@@ -242,4 +244,36 @@ export function decideCompanyLoan(i: CompanyCreditInputs, principal: number, est
     reason = `With this loan the company would be rated ${rating.tier}, and the bank does not lend at that rating.`;
   }
   return { approved: reason === null, reason, maxPrincipal, rating, ratePremium };
+}
+
+export interface PersonalLoanDecision {
+  approved: boolean;
+  /** Why it was refused (plain sentence), or null. */
+  reason: string | null;
+  /** The most this person may borrow (PERSONAL_LOAN_NET_WORTH_SHARE of net worth, capped). */
+  limit: number;
+  /** The rating as it stands now. */
+  rating: CreditRating;
+}
+
+/**
+ * Whether the bank makes a personal loan of `principal`. One personal loan at a
+ * time, none after a default or at a refused rating, and only within the limit.
+ * The quote and the loan itself both call this, so what a player is told is
+ * what the bank does. (Whether the bank has the money is checked by the caller.)
+ */
+export function decidePersonalLoan(i: PersonalCreditInputs, principal: number, hasOpenLoan: boolean): PersonalLoanDecision {
+  const rating = ratePersonal(i);
+  const { ok, limit } = personalLoanAllowed(principal, i.netWorth);
+  let reason: string | null = null;
+  if (i.hasDefault) reason = 'The bank will not lend to you after a default.';
+  else if (PERSONAL_LOAN_REFUSED_RATINGS.includes(rating.tier)) {
+    reason = `Your credit rating is ${rating.tier}; the bank does not make personal loans at that rating.`;
+  } else if (hasOpenLoan) reason = 'You already have a personal loan. Repay it first.';
+  else if (!ok) {
+    reason = limit < PERSONAL_LOAN_MIN
+      ? 'Your net worth is too low for a personal loan.'
+      : `You can borrow ${money(PERSONAL_LOAN_MIN)} to ${money(limit)}.`;
+  }
+  return { approved: reason === null, reason, limit, rating };
 }

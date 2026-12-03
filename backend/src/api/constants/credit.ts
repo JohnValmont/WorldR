@@ -1,5 +1,5 @@
 /**
- * Credit ratings: how the State Bank grades a company or a person, and how much
+ * Credit ratings: how a state bank grades a company or a person, and how much
  * a company may borrow. Every input is a real row (balance sheet, monthly
  * reports, loans and their payment record); these are only the weights and
  * thresholds. Rules: services/credit.rules.ts. Tests: tests/credit.test.ts.
