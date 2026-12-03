@@ -12,7 +12,7 @@ import { safeParseJSON } from '../../utils/json';
 import { AP_BANK_CAP, AP_MONTHLY_GRANT, SEGMENTS } from '../constants/politics';
 import {
   AD_AP, AD_COST, FUNDRAISE_AP, HAND_REPEAT_COOLDOWN_MONTHS, HAND_SIZE, LAW_FAILED_PROPOSER_SHARE, LAW_OPPONENT_SHARE,
-  FAVOUR_CALL_MIN_LEAN, LEADERSHIP_AP, LEADERSHIP_FAIL_CLOUT, LEADERSHIP_MIN_TENURE_MONTHS, PACT_AP, PACT_MAX_CASH, PARTY_SWITCH_COOLDOWN_MONTHS, RALLY_AP,
+  FAVOUR_CALL_MIN_LEAN, LEADERSHIP_AP, LEADERSHIP_FAIL_CLOUT, LEADERSHIP_MIN_TENURE_MONTHS, PACT_AP, PACT_MAX_CASH, PARTY_SWITCH_COOLDOWN_MONTHS,
   REBEL_CLOUT, REBEL_TRUST, SHOCK_MONTHS, WORD_BROKEN_MONTHS, WORD_BROKEN_SUPPORT, WORD_BROKEN_TRUST,
   WORD_KEPT_CLOUT, WORD_KEPT_TRUST, HANDSHAKE_AP, HANDSHAKE_BROKEN_CLOUT, HANDSHAKE_BROKEN_TRUST, HANDSHAKE_KEPT_TRUST,
   HANDSHAKE_MAX_CASH, HANDSHAKE_MAX_OPEN, HANDSHAKE_NOTE_MAX, LEADERSHIP_MIN_CLOUT, LEADERSHIP_MARGIN,
@@ -23,10 +23,11 @@ import { DECREE_AP, DECREE_BY_KEY } from '../constants/decrees';
 import { CardCost, Effects, Role, SITUATION_BY_KEY } from '../constants/situations';
 import {
   adGain, dealHand, DealContext, driftSupport, fundraiseTake, lawSupportDeltas, leadershipDecision,
-  pactDecision, PactDecision, pickOutcome, rallyGain, renderText, SEGMENT_KEYS, supportTarget,
+  pactDecision, PactDecision, pickOutcome, renderText, SEGMENT_KEYS, supportTarget,
   tallyBill, TallyResult, Vote, countedVoteOf, judgePromise,
 } from './floor.rules';
 import { addSupport, ensureSupport, getSupportMap } from './support.store';
+import { fadeGroundForState } from './ground.store';
 import { notify, notifyMany } from './notices.service';
 import { coalitionAfterVote } from './coalition.service';
 import { whipScale } from './coalition.rules';
@@ -334,6 +335,8 @@ export async function npcCallFavours(trx: any, stateId: string, arc: number, gov
 export async function runFloorMonth(trx: any, stateId: string, arc: number): Promise<void> {
   await ensureSupport(trx, stateId, arc);
   await driftSupportForState(trx, stateId, arc);
+  // Rallies' ground game fades (after this month's election, if there was one).
+  await fadeGroundForState(trx, stateId, arc);
   await trx('pol_situations').where({ state_id: stateId, status: 'open' }).where('arc', '<', arc).update({ status: 'expired' });
   await trx('pol_stat_shocks').where({ state_id: stateId }).where('expires_arc', '<=', arc).del();
   await resolveContests(trx, stateId, arc);
@@ -387,7 +390,7 @@ export async function playerPolitics(trx: any, stateId: string, character: any, 
   return { character, membership, party, isLeader, seat, post, isPremier, inGovernment, inOpposition, roles };
 }
 
-async function logAction(trx: any, stateId: string, me: PlayerPolitics, arc: number, kind: string, target: string | null, summary: string): Promise<void> {
+export async function logAction(trx: any, stateId: string, me: PlayerPolitics, arc: number, kind: string, target: string | null, summary: string): Promise<void> {
   await trx('pol_action_log').insert({
     state_id: stateId, character_id: me.character.id, party_id: me.party?.id ?? null, arc, kind, target, summary,
   });
@@ -403,7 +406,7 @@ async function countActions(trx: any, characterId: string, arc: number, kind: st
  * Pay a money cost. Party leaders pay party costs from party funds; everyone
  * else pays out of their own pocket, so a member can never drain a party.
  */
-async function payMoney(trx: any, me: PlayerPolitics, cost: { cash?: number; funds?: number }): Promise<void> {
+export async function payMoney(trx: any, me: PlayerPolitics, cost: { cash?: number; funds?: number }): Promise<void> {
   let fromCash = num(cost.cash);
   let fromFunds = 0;
   if (cost.funds) { if (me.isLeader && me.party) fromFunds = num(cost.funds); else fromCash += num(cost.funds); }
@@ -532,17 +535,7 @@ function needParty(me: PlayerPolitics): asserts me is PlayerPolitics & { party: 
   if (!me.party) throw new AppError('Join or found a party first.', 403, 'FORBIDDEN');
 }
 
-export async function rally(trx: any, stateId: string, me: PlayerPolitics, segment: string, phase: string, arc: number) {
-  needParty(me);
-  if (!SEGMENT_KEYS.includes(segment as any)) throw new AppError('Unknown voter group.', 400, 'BAD_REQUEST');
-  await spendEnergy(trx, me.character.id, RALLY_AP, arc);
-  const repeats = await countActions(trx, me.character.id, arc, 'rally', segment);
-  const gain = Number(rallyGain(num(me.character.charisma), repeats, phase, homeGroupOf(me.character.background) === segment).toFixed(2));
-  await addSupport(trx, me.party.id, { [segment]: gain }, arc);
-  const label = SEGMENTS.find(s => s.key === segment)?.label ?? segment;
-  await logAction(trx, stateId, me, arc, 'rally', segment, `Rally: ${label} +${gain.toFixed(1)}`);
-  return { gain, segment };
-}
+// Rallies live in rally.service.ts (holdRally): one district, one group, one message, one size.
 
 export async function runAd(trx: any, stateId: string, me: PlayerPolitics, arc: number) {
   needParty(me);

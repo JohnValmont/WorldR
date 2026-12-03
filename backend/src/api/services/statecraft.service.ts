@@ -13,7 +13,7 @@
  */
 import { cachedRead } from './readCache';
 import { logger } from '../../utils/logger';
-import { AXES, Platform, SEGMENTS } from '../constants/politics';
+import { AXES, CAMPAIGN_ACTIONS, Platform, SEGMENTS } from '../constants/politics';
 import { TREATY_CATEGORY, TREATY_SPECS } from '../constants/diplomacy';
 import { parseTreatyOption, treatyLiking } from './diplomacy.rules';
 import { getMajorityForState } from '../constants/politics';
@@ -30,6 +30,7 @@ import { allocateSeatsDHondt, apportionSeats, runElection, EngineCandidate, Engi
 import { NationalStats, readNationalStatsFromRow } from './nationalEconomy.service';
 import { safeParseJSON } from '../../utils/json';
 import { supportEffortByParty } from './support.store';
+import { groundByParty } from './ground.store';
 import { whipScale } from './coalition.rules';
 
 // ═══════════════════════════════ PURE RULES ═══════════════════════════════
@@ -283,6 +284,12 @@ export interface PartyForPoll {
   credibility?: number;
   /** Campaign effort per voter segment, as the election engine would see it. */
   effortBySegment?: Record<string, number>;
+  /**
+   * Extra effort in single districts (district id -> voter segment -> effort):
+   * the party's ground game there and campaign actions by its candidate there.
+   * The real election counts these only in their own district, so the poll does too.
+   */
+  effortByDistrict?: Record<string, Record<string, number>>;
 }
 
 /**
@@ -290,6 +297,14 @@ export interface PartyForPoll {
  * party's platform in every district, with no campaign effort and the current
  * government approval applied to governing parties.
  */
+/** A party's effort in one district: its everywhere effort plus what it built there. */
+function withDistrictEffort(base: Record<string, number>, local?: Record<string, number>): Record<string, number> {
+  if (!local) return base;
+  const out: Record<string, number> = { ...base };
+  for (const [seg, v] of Object.entries(local)) out[seg] = (out[seg] ?? 0) + (Number(v) || 0);
+  return out;
+}
+
 export function projectElection(
   parties: PartyForPoll[],
   districts: DistrictRow[],
@@ -306,7 +321,7 @@ export function projectElection(
         platform: p.platform,
         credibility: p.credibility ?? 50,
         isIncumbent: governingPartyIds.has(p.id),
-        effortBySegment: p.effortBySegment ?? {},
+        effortBySegment: withDistrictEffort(p.effortBySegment ?? {}, p.effortByDistrict?.[d.id]),
         constituencyId: d.id,
         voteMultiplier: governingPartyIds.has(p.id) ? approvalVoteMultiplier(approval) : 1,
       });
@@ -774,12 +789,14 @@ export async function payOfficeSalaries(trx: any, stateId: string): Promise<void
  * everyone gets the campaign effort they actually spent this cycle).
  */
 export async function pollParties(trx: any, stateId: string, parties: any[]): Promise<PartyForPoll[]> {
-  const [cycle, districtRow, support] = await Promise.all([
+  const [cycle, districtRow, support, ground] = await Promise.all([
     trx('pol_cycles').where({ state_id: stateId, status: 'open' }).first(),
     trx('pol_constituencies').where({ state_id: stateId, is_active: true }).count('* as n').first(),
     // Every candidate gets the party machine plus their party's support with
     // each voter group, exactly as buildEngineCandidates does for the real election.
     supportEffortByParty(trx, stateId),
+    // ...and its party's ground game in its own district (rallies).
+    groundByParty(trx, stateId),
   ]);
   const districtsCount = Math.max(1, Number(districtRow?.n) || 1);
   const [humans, actions] = cycle ? await Promise.all([
@@ -791,7 +808,7 @@ export async function pollParties(trx: any, stateId: string, parties: any[]): Pr
       .join('pol_candidates', 'pol_candidates.id', 'pol_campaign_actions.candidate_id')
       .where('pol_campaign_actions.cycle_id', cycle.id)
       .where('pol_campaign_actions.effort', '>', 0)
-      .select('pol_candidates.party_id', 'pol_campaign_actions.target_segment', 'pol_campaign_actions.effort'),
+      .select('pol_candidates.party_id', 'pol_candidates.constituency_id', 'pol_campaign_actions.action_type', 'pol_campaign_actions.target_segment', 'pol_campaign_actions.effort'),
   ]) : [[], []];
 
   // Credibility as the real election sees it: a player standing in a district
@@ -809,21 +826,35 @@ export async function pollParties(trx: any, stateId: string, parties: any[]): Pr
     const n = Math.min(districtsCount, e.n);
     return (e.sum / e.n * n + 50 * (districtsCount - n)) / districtsCount;
   };
-  const effortByParty: Record<string, Record<string, number>> = {};
+  // District effort, counted where the real election counts it (buildEngineCandidates):
+  // a candidate's campaign actions in their own district (segment-targeted, or split
+  // across groups), plus the party's ground game in each district.
+  const byDistrict: Record<string, Record<string, Record<string, number>>> = {};
+  const addLocal = (partyId: string, districtId: string, seg: string, v: number) => {
+    const row = ((byDistrict[partyId] ??= {})[districtId] ??= {});
+    row[seg] = (row[seg] || 0) + v;
+  };
   for (const a of actions as any[]) {
-    const e = (effortByParty[a.party_id] ??= {});
-    const amt = Number(a.effort) / districtsCount;
-    if (a.target_segment) e[a.target_segment] = (e[a.target_segment] || 0) + amt;
-    else for (const seg of SEGMENTS) e[seg.key] = (e[seg.key] || 0) + amt / SEGMENTS.length;
+    const def = CAMPAIGN_ACTIONS.find(d => d.type === a.action_type);
+    if (!def || !a.constituency_id) continue;
+    const amt = Number(a.effort) || 0;
+    if (def.targeting === 'segment' && a.target_segment) addLocal(a.party_id, a.constituency_id, a.target_segment, amt);
+    else if (def.targeting === 'all') for (const seg of SEGMENTS) addLocal(a.party_id, a.constituency_id, seg.key, amt / SEGMENTS.length);
+  }
+  for (const [partyId, districts] of Object.entries(ground)) {
+    for (const [districtId, bySeg] of Object.entries(districts)) {
+      for (const [seg, v] of Object.entries(bySeg)) addLocal(partyId, districtId, seg, v);
+    }
   }
   return parties.map((p: any) => {
-    const effort: Record<string, number> = { ...(effortByParty[p.id] ?? {}) };
-    for (const seg of SEGMENTS) effort[seg.key] = (effort[seg.key] || 0) + NPC_MACHINE_EFFORT + (support[p.id]?.[seg.key] ?? 0);
+    const effort: Record<string, number> = {};
+    for (const seg of SEGMENTS) effort[seg.key] = NPC_MACHINE_EFFORT + (support[p.id]?.[seg.key] ?? 0);
     return {
       id: p.id,
       platform: parsePlatform(p.platform),
       credibility: partyCredibility(p.id),
       effortBySegment: effort,
+      effortByDistrict: byDistrict[p.id] ?? {},
     };
   });
 }

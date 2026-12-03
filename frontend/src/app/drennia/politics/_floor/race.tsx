@@ -96,7 +96,7 @@ function nextStep(race: Race, hasParty: boolean, my: RaceDistrict | null, rec: R
         : `Filing is open until ${formatPolArc(race.arcs.campaign, false)}. Pick your district${rec ? `: ${rec.name} is your best chance` : ''}. If you do not, your party picks for you.`;
     case 'campaign':
       return my
-        ? `Campaign in ${my.name}: rallies and ads raise your party's support, and your own Trust counts here. Votes are counted in ${formatPolArc(race.arcs.polling, false)}.`
+        ? `Campaign in ${my.name}: rallies build your party's ground game in a district (more in your own), ads raise support everywhere, and your own Trust counts here. Votes are counted in ${formatPolArc(race.arcs.polling, false)}.`
         : 'Filing has closed. Your party puts you up in your best open district when the month turns.';
     case 'polling':
       return 'Election day. The votes are counted when this month turns.';

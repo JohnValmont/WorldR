@@ -45,7 +45,6 @@ import {
 } from '../services/politics.service';
 import {
   PARTY_FOUNDING_COST,
-  CAMPAIGN_ACTIONS,
   AP_MONTHLY_GRANT,
   SEGMENTS,
   getSeatsForState,
@@ -507,67 +506,6 @@ export async function foundParty(req: Request, res: Response, next: NextFunction
     });
 
     return res.json(result);
-  } catch (error) {
-    next(error);
-  }
-}
-
-export async function queueCampaignAction(req: Request, res: Response, next: NextFunction) {
-  try {
-    const userId = req.user?.id;
-    if (!userId) return next(new AppError('Unauthorized', 401, 'UNAUTHORIZED'));
-
-    const { action_type, target_segment } = req.body;
-    if (!action_type) return next(new AppError('Missing action_type', 400, 'BAD_REQUEST'));
-
-    const def = CAMPAIGN_ACTIONS.find(a => a.type === action_type);
-    if (!def) return next(new AppError('Unknown campaign action type', 400, 'BAD_REQUEST'));
-
-    if (def.targeting === 'segment' && !target_segment) {
-      return next(new AppError('Action requires a target_segment', 400, 'BAD_REQUEST'));
-    }
-    if (def.targeting === 'none' && target_segment) {
-      return next(new AppError('Action does not accept a target_segment', 400, 'BAD_REQUEST'));
-    }
-    if (target_segment) {
-      const segDef = SEGMENTS.find(s => s.key === target_segment);
-      if (!segDef) return next(new AppError('Unknown target segment', 400, 'BAD_REQUEST'));
-    }
-
-    const activeState = await resolveState(req.body.stateId as string | undefined);
-
-    const result = await db.transaction(async (trx) => {
-      // Fetch cycle inside the transaction so reads are on the same connection.
-      const cycle = await getOrCreateCurrentCycle(activeState.id, trx);
-      const clock = await trx('world_clock').first();
-      const currentMonth = worldClockToArc({ current_year: clock.pol_current_year, current_month: clock.pol_current_month });
-
-      const char = await trx('characters').where({ user_id: userId, status: 'active' }).first(); // Don't filter by state_id here unless character has it
-      if (!char) throw new AppError('No character', 404, 'NOT_FOUND');
-
-      const partyMember = await trx('pol_party_members').where({ character_id: char.id }).first();
-      if (!partyMember) throw new AppError('Not in a party', 403, 'FORBIDDEN');
-
-      const candidacy = await trx('pol_candidates')
-        .where({ cycle_id: cycle.id, party_id: partyMember.party_id, character_id: char.id })
-        .first();
-
-      if (!candidacy) throw new AppError('You are not a candidate for this party in this cycle', 403, 'FORBIDDEN');
-
-      const [inserted] = await trx('pol_campaign_actions').insert({
-        cycle_id: cycle.id,
-        candidate_id: candidacy.id,
-        action_type,
-        target_segment: def.targeting === 'segment' ? target_segment : null,
-        effort: 0,
-        cash_spent: 0,
-        resolved_arc: currentMonth + 1
-      }).returning('*');
-
-      return inserted;
-    });
-
-    res.status(200).json({ status: 'success', data: result });
   } catch (error) {
     next(error);
   }

@@ -127,10 +127,9 @@ export const POL_TERM_LENGTH_MONTHS = POL_DEFAULT_JURISDICTION.termMonths; // wa
 // formed in Drennia; 0.50 allows left and right blocs (e.g. CSU+NPP = 0.48) but
 // never the two poles (NLF+NPP = 0.84). Phase 2.
 export const POL_COALITION_MAX_DISTANCE = 0.50;
-export const POL_NPC_MAX_SPEND_FRAC = 0.25;
-// A projected segment share below this counts as "trailing" for the NPC campaign
-// brain, prompting it to spend on that segment. (Was an inline 0.20 magic number.)
-export const POL_NPC_TRAILING_SHARE = 0.20;
+// (POL_NPC_MAX_SPEND_FRAC / POL_NPC_TRAILING_SHARE retired Dec 2026: computer
+// candidates no longer spend on campaign actions; every party's machine holds
+// rallies instead, see MACHINE_RALLIES_PER_MONTH in constants/rally.ts.)
 export const POL_TENDER_INFLUENCE_TIEBREAK = true;
 export const PARTY_FOUNDING_COST = 25000;
 export const POL_VOTE_JITTER = 0.04;

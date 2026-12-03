@@ -13,8 +13,6 @@ import {
   POL_FUNDRAISER_BASE,
   POL_FUNDRAISER_CHARISMA_MULT,
   POL_ENDORSEMENT_INFLUENCE_COST,
-  POL_NPC_MAX_SPEND_FRAC,
-  POL_NPC_TRAILING_SHARE,
   POL_TENDER_INFLUENCE_TIEBREAK,
   SEGMENTS,
   AXES,
@@ -99,9 +97,13 @@ import { safeParseJSON } from '../../utils/json';
 import {
   syncNationDistricts, getGovernment, getLawsInForce, projectPartyVotes, formCabinet,
   runStatecraftMonth, computeApproval, approvalVoteMultiplier, billTitle, liveApproval,
+  parsePlatform, pollParties, projectElection,
 } from './statecraft.service';
 import { getNationForPolState, NPC_MACHINE_EFFORT, nationRules } from '../constants/nations';
 import { supportEffortByParty } from './support.store';
+import { addGround, groundByParty, type GroundMap } from './ground.store';
+import { machineRallyEffect, machineRallyPlan } from './rally.rules';
+import { MACHINE_RALLIES_PER_MONTH } from '../constants/rally';
 import { billVotePlan, loadVoteShared, npcCallFavours, runFloorMonth, settleBillPolitics } from './floor.service';
 import { resolveTreatyVote } from './diplomacy.service';
 import { bankedAp } from './floor.rules';
@@ -659,7 +661,11 @@ export async function buildEngineCandidates(trx: any, cycleId: string, maxArc?: 
   // The Floor: every party's support with each voter group counts as campaign
   // effort for all of its candidates (docs/POLITICS_FLOOR.md).
   const cycleRow = await trx('pol_cycles').where({ id: cycleId }).select('state_id').first();
-  const supportEffort = cycleRow ? await supportEffortByParty(trx, cycleRow.state_id) : {};
+  // Rallies: each party's ground game in each district is campaign effort for
+  // its candidate THERE (docs/POLITICS_FLOOR.md, "Rallies and the ground game").
+  const [supportEffort, ground] = cycleRow
+    ? await Promise.all([supportEffortByParty(trx, cycleRow.state_id), groundByParty(trx, cycleRow.state_id)])
+    : [{} as Record<string, Record<string, number>>, {} as GroundMap];
 
   const engineCandidates: EngineCandidate[] = [];
 
@@ -693,8 +699,9 @@ export async function buildEngineCandidates(trx: any, cycleId: string, maxArc?: 
     // Every candidate gets the party machine's baseline effort (a player who
     // stands in person must never do worse than the computer-run candidate
     // they replaced), plus their party's support with each voter group.
+    const local = ground[c.party_id]?.[c.constituency_id] ?? {};
     for (const seg of SEGMENTS) {
-      effortBySegment[seg.key] += NPC_MACHINE_EFFORT + (supportEffort[c.party_id]?.[seg.key] ?? 0);
+      effortBySegment[seg.key] += NPC_MACHINE_EFFORT + (supportEffort[c.party_id]?.[seg.key] ?? 0) + (local[seg.key] ?? 0);
     }
 
     engineCandidates.push({
@@ -846,7 +853,7 @@ export async function processPoliticalArc(trx: any, stateId: string, currentMont
       });
     }
 
-    await runNpcCampaignBrain(trx, stateId, cycle.id, currentMonth);
+    await runPartyMachines(trx, stateId, currentMonth);
   }
 
   let activePhase = newPhase;
@@ -926,100 +933,35 @@ export async function processPoliticalArc(trx: any, stateId: string, currentMont
   await npcCallFavours(trx, stateId, currentMonth, await getGovernment(trx, stateId), await getLawsInForce(trx, stateId));
 }
 
-async function runNpcCampaignBrain(trx: any, stateId: string, cycleId: string, currentMonth: number) {
-  // Read PREVIOUS month's effort to run a projection. Avoid state-bleed.
-  const prevEngineCands = await buildEngineCandidates(trx, cycleId, currentMonth - 1);
-  const state = await trx('pol_states').where({ id: stateId }).first();
-  const constituenciesRows = await trx('pol_constituencies').where({ state_id: stateId, is_active: true });
-  const engineConstituencies = constituenciesRows.map((r: any) => ({
-    id: r.id,
-    registeredVoters: r.registered_voters || 80000,
-    conditions: readNationalStatsFromRow(state),
-    seats: Number(r.seats) || 1,
-    segmentWeights: typeof r.segment_weights === 'string' ? safeParseJSON(r.segment_weights) : (r.segment_weights ?? {}),
+/**
+ * Party machines (docs/POLITICS_FLOOR.md, "Rallies and the ground game"). During
+ * the campaign every party, computer- or player-led, holds
+ * MACHINE_RALLIES_PER_MONTH standard rallies (machineRallyPlan): one each in the
+ * districts where a seat is closest to changing hands for it, read from the same
+ * projection the polls and the map show. They build the party's ground game
+ * there, at no cost. Replaces the old per-candidate spending, which gave computer
+ * placeholders ~80 campaign effort and the players who replaced them none.
+ */
+async function runPartyMachines(trx: any, stateId: string, arc: number) {
+  const [state, districts, parties, gov] = await Promise.all([
+    trx('pol_states').where({ id: stateId }).first(),
+    trx('pol_constituencies').where({ state_id: stateId, is_active: true }),
+    trx('pol_parties').where({ state_id: stateId }),
+    getGovernment(trx, stateId),
+  ]);
+  if (!state || !districts.length || !parties.length) return;
+  const [polled, approval] = await Promise.all([pollParties(trx, stateId, parties), liveApproval(trx, state)]);
+  const proj = projectElection(polled, districts, readNationalStatsFromRow(state), new Set(gov.memberPartyIds), approval.approval);
+  const machineDistricts = districts.map((d: any) => ({
+    id: d.id,
+    seats: Number(d.seats) || 1,
+    shares: proj.districts[d.id]?.shares ?? {},
+    segmentWeights: typeof d.segment_weights === 'string' ? safeParseJSON(d.segment_weights) : (d.segment_weights ?? {}),
   }));
-  
-  const projection = runElection({
-    candidates: prevEngineCands,
-    constituencies: engineConstituencies
-  });
-
-  const npcCandidates = await trx('pol_candidates')
-    .where({ cycle_id: cycleId, is_npc: true });
-
-  for (const cand of npcCandidates) {
-    const party = await trx('pol_parties').where({ id: cand.party_id }).first();
-    if (!party) continue;
-
-    const treasury = Number(party.treasury || 0);
-    const maxSpend = Math.max(0, Math.floor(treasury * POL_NPC_MAX_SPEND_FRAC));
-    let remainingSpend = maxSpend;
-
-    if (remainingSpend <= 0) continue;
-
-    // Find segments where the candidate is trailing in the projection.
-    const trailingSegments = [];
-    const constRes = projection.perConstituency.find(c => c.constituencyId === cand.constituency_id);
-    for (const seg of SEGMENTS) {
-      const shares = constRes?.segmentShares?.[seg.key] || {};
-      const myShare = shares[cand.id] || 0;
-      if (myShare < POL_NPC_TRAILING_SHARE) {
-        trailingSegments.push({ segment: seg.key, share: myShare });
-      }
-    }
-    trailingSegments.sort((a, b) => a.share - b.share);
-
-    let actionQueued = false;
-
-    for (const trail of trailingSegments) {
-      const rallyDef = CAMPAIGN_ACTIONS.find(a => a.type === 'rally')!;
-      if (remainingSpend >= rallyDef.cost_cash) {
-        remainingSpend -= rallyDef.cost_cash;
-        await trx('pol_campaign_actions').insert({
-          cycle_id: cycleId,
-          candidate_id: cand.id,
-          action_type: 'rally',
-          target_segment: trail.segment,
-          cash_spent: rallyDef.cost_cash,
-          effort: rallyDef.effort, // deterministic directly
-          resolved_arc: currentMonth
-        });
-        await trx('pol_parties').where({ id: party.id }).decrement('treasury', rallyDef.cost_cash);
-        actionQueued = true;
-      } else {
-        const canvassDef = CAMPAIGN_ACTIONS.find(a => a.type === 'canvass')!;
-        if (remainingSpend >= canvassDef.cost_cash) {
-          remainingSpend -= canvassDef.cost_cash;
-          await trx('pol_campaign_actions').insert({
-            cycle_id: cycleId,
-            candidate_id: cand.id,
-            action_type: 'canvass',
-            target_segment: trail.segment,
-            cash_spent: canvassDef.cost_cash,
-            effort: canvassDef.effort,
-            resolved_arc: currentMonth
-          });
-          await trx('pol_parties').where({ id: party.id }).decrement('treasury', canvassDef.cost_cash);
-          actionQueued = true;
-        }
-      }
-    }
-
-    if (!actionQueued && maxSpend > 0) {
-      const adDef = CAMPAIGN_ACTIONS.find(a => a.type === 'media_ad')!;
-      if (remainingSpend >= adDef.cost_cash) {
-        remainingSpend -= adDef.cost_cash;
-        await trx('pol_campaign_actions').insert({
-          cycle_id: cycleId,
-          candidate_id: cand.id,
-          action_type: 'media_ad',
-          target_segment: null,
-          cash_spent: adDef.cost_cash,
-          effort: adDef.effort,
-          resolved_arc: currentMonth
-        });
-        await trx('pol_parties').where({ id: party.id }).decrement('treasury', adDef.cost_cash);
-      }
+  for (const p of parties) {
+    const platform = parsePlatform(p.platform);
+    for (const pick of machineRallyPlan(platform, p.id, machineDistricts, MACHINE_RALLIES_PER_MONTH)) {
+      await addGround(trx, p.id, pick.districtId, machineRallyEffect(platform, pick, 'campaign'), arc);
     }
   }
 }
