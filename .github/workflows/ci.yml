@@ -13,7 +13,9 @@ env:
   PUPPETEER_SKIP_DOWNLOAD: '1'
   NEXT_TELEMETRY_DISABLED: '1'
   # Dummy values so modules that validate env on import can load in tests.
-  # No real database is used by the required test set.
+  # The backend job runs a Postgres service with exactly this user, password and
+  # database. Most required tests never connect to it; npc-stability and
+  # npc-reactivity-scenario create (and drop) their own throwaway databases on it.
   DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci_unused
   JWT_ACCESS_SECRET: ci_access_secret_ci_access_secret_0001
   JWT_REFRESH_SECRET: ci_refresh_secret_ci_refresh_secret_001
@@ -24,6 +26,22 @@ jobs:
     name: Backend — type-check + required tests
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          # Matches DATABASE_URL above. The image makes this user a superuser,
+          # which the scratch-database tests need (CREATE DATABASE).
+          POSTGRES_USER: ci
+          POSTGRES_PASSWORD: ci
+          POSTGRES_DB: ci_unused
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci -d ci_unused"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -35,11 +53,11 @@ jobs:
         run: npx tsc --noEmit -p backend
       - name: Required tests (must pass)
         working-directory: backend
-        # These run without a database and currently pass. Add a file here once
-        # it is repaired — see the "all tests" job below for the full picture.
-        # npc-stability and npc-reactivity-scenario need a local Postgres (they
-        # build a throwaway database: tests/helpers/scratchDatabase.ts), so here
-        # they SKIP; run them locally before changing NPC or month logic.
+        # Add a file here once it is repaired — see the "all tests" job below for
+        # the full picture. npc-stability and npc-reactivity-scenario build a
+        # throwaway database on the Postgres service above
+        # (tests/helpers/scratchDatabase.ts). If that service is down they SKIP
+        # instead of failing, so check this job's log shows them as passed.
         run: >
           npx tsx --test
           tests/marketing.test.ts
