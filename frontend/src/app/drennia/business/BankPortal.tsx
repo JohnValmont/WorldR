@@ -6,8 +6,10 @@ import { api } from '@/lib/api';
 import LoanSchedule, { BankLoan } from './LoanSchedule';
 import CreditFactors, { RATING_TONE } from './CreditFactors';
 import Tabs from '@/components/ui/Tabs';
+import { color } from '@/lib/design/tokens';
 
-const COLORS = ['#4B6382', '#E8B84B', '#4FB286', '#8F3D3D', '#D9625A', '#868994'];
+// Asset pie: one colour per slice (cash, fixed assets), from the design tokens.
+const ASSET_COLORS = [color.info, color.accent];
 
 const money = (n: number) => `${n < 0 ? '−' : ''}$${Math.abs(Math.round(Number(n) || 0)).toLocaleString('en-US')}`;
 const pctRate = (r: number) => `${(r * 100).toFixed(2)}%`;
@@ -86,10 +88,10 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
   const renderPortfolioSnapshot = () => {
     if (!company) {
       return (
-        <div className="w-full bg-[#13161E] border border-zinc-800 rounded-lg p-10 flex flex-col items-center justify-center min-h-[300px]">
-          <ShieldCheck size={48} className="text-zinc-600 mb-4" />
-          <h2 className="text-xl font-serif text-zinc-100 mb-2">No Corporate Profile Found</h2>
-          <p className="text-zinc-500 text-center max-w-md">You must own an active company to access the Corporate Treasury Portal.</p>
+        <div className="w-full bg-surface border border-line rounded-lg p-10 flex flex-col items-center justify-center min-h-[300px]">
+          <ShieldCheck size={48} className="text-ink-faint mb-4" />
+          <h2 className="text-xl font-serif text-ink mb-2">No Corporate Profile Found</h2>
+          <p className="text-ink-dim text-center max-w-md">You must own an active company to access the Corporate Treasury Portal.</p>
         </div>
       );
     }
@@ -108,42 +110,42 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
 
     return (
       <div className="w-full animate-slide-in space-y-6">
-        <div className="bg-[#13161E] border border-zinc-800 rounded-lg overflow-hidden">
-          <div className="border-b border-zinc-800 p-4 bg-[#1B1F29] flex items-center justify-between">
-            <h3 className=" text-xs uppercase tracking-widest text-[#E8B84B]">Your Corporate Relationship</h3>
+        <div className="bg-surface border border-line rounded-lg overflow-hidden">
+          <div className="border-b border-line p-4 bg-raised flex items-center justify-between">
+            <h3 className=" text-xs uppercase tracking-widest text-accent">Your Corporate Relationship</h3>
           </div>
           <div className="p-6 grid grid-cols-4 gap-6">
             <div>
-              <div className="text-[10px] font-mono text-zinc-500 mb-1">TOTAL FACILITIES</div>
-              <div className="text-xl font-serif font-bold text-zinc-100">${(d.totalLiabilities || 0).toLocaleString('en-US')}</div>
+              <div className="text-[10px] font-mono text-ink-dim mb-1">TOTAL FACILITIES</div>
+              <div className="text-xl font-serif font-bold text-ink">${(d.totalLiabilities || 0).toLocaleString('en-US')}</div>
             </div>
             <div>
-              <div className="text-[10px] font-mono text-zinc-500 mb-1">ASSETS (COLLATERAL)</div>
-              <div className="text-xl font-serif font-bold text-[#4FB286]">${(d.totalAssets || 0).toLocaleString('en-US')}</div>
+              <div className="text-[10px] font-mono text-ink-dim mb-1">ASSETS (COLLATERAL)</div>
+              <div className="text-xl font-serif font-bold text-ink">${(d.totalAssets || 0).toLocaleString('en-US')}</div>
             </div>
             <div>
-              <div className="text-[10px] font-mono text-zinc-500 mb-1">EQUITY (BOOK VALUE)</div>
-              <div className="text-xl font-serif font-bold text-zinc-100">${(d.equity || 0).toLocaleString('en-US')}</div>
+              <div className="text-[10px] font-mono text-ink-dim mb-1">EQUITY (BOOK VALUE)</div>
+              <div className="text-xl font-serif font-bold text-ink">${(d.equity || 0).toLocaleString('en-US')}</div>
             </div>
             <div>
-              <div className="text-[10px] font-mono text-zinc-500 mb-1">AVG MONTHLY PROFIT</div>
-              <div className="text-xl font-serif font-bold text-zinc-100">{d.avgMonthlyProfit != null ? money(d.avgMonthlyProfit) : '—'}</div>
+              <div className="text-[10px] font-mono text-ink-dim mb-1">AVG MONTHLY PROFIT</div>
+              <div className="text-xl font-serif font-bold text-ink">{d.avgMonthlyProfit != null ? money(d.avgMonthlyProfit) : '—'}</div>
               <div className="text-[11px] text-ink-faint">{d.avgMonthlyProfit != null ? `Last ${d.monthsOfHistory} closed month${d.monthsOfHistory === 1 ? '' : 's'}` : 'No month closed yet'}</div>
             </div>
           </div>
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <div className="bg-[#13161E] border border-zinc-800 rounded-lg p-6">
-            <h4 className=" text-xs uppercase tracking-widest text-zinc-400 mb-4 border-b border-zinc-800 pb-2">Asset Diversification</h4>
+          <div className="bg-surface border border-line rounded-lg p-6">
+            <h4 className=" text-xs uppercase tracking-widest text-ink-dim mb-4 border-b border-line pb-2">Asset Diversification</h4>
             <div className="flex items-center h-40">
               <div className="w-1/2 h-full relative">
                 <ResponsiveContainer width="100%" height="100%">
                   <PieChart>
                     <Pie data={pieData} innerRadius={40} outerRadius={60} paddingAngle={5} dataKey="value" stroke="none">
-                      {pieData.map((entry, index) => <Cell key={`cell-${index}`} fill={COLORS[index % COLORS.length]} />)}
+                      {pieData.map((entry, index) => <Cell key={`cell-${index}`} fill={ASSET_COLORS[index % ASSET_COLORS.length]} />)}
                     </Pie>
-                    <Tooltip contentStyle={{ backgroundColor: '#1E1B14', border: '1px solid #262B36', fontSize: '11px', color: '#ECEAE4' }} />
+                    <Tooltip contentStyle={{ backgroundColor: color.overlay, border: `1px solid ${color.lineSolid}`, fontSize: '11px', color: color.text }} />
                   </PieChart>
                 </ResponsiveContainer>
               </div>
@@ -151,21 +153,21 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
                 {pieData.map((entry, index) => (
                   <div key={index} className="flex justify-between items-center text-xs font-mono">
                     <span className="flex items-center gap-2">
-                      <div className="w-2 h-2 rounded-full" style={{ backgroundColor: COLORS[index % COLORS.length] }}></div>
-                      <span className="text-zinc-400">{entry.name}</span>
+                      <div className="w-2 h-2 rounded-full" style={{ backgroundColor: ASSET_COLORS[index % ASSET_COLORS.length] }}></div>
+                      <span className="text-ink-dim">{entry.name}</span>
                     </span>
-                    <span className="text-zinc-200">{Math.round((entry.value / totalDisplayAssets) * 100)}%</span>
+                    <span className="text-ink">{Math.round((entry.value / totalDisplayAssets) * 100)}%</span>
                   </div>
                 ))}
-                <div className="pt-4 mt-4 border-t border-zinc-800 flex justify-between items-center text-xs font-mono text-zinc-500">
+                <div className="pt-4 mt-4 border-t border-line flex justify-between items-center text-xs font-mono text-ink-dim">
                   <span>Collateral Coverage (LTV):</span>
-                  <span className={d.ltv > 0.8 ? 'text-[#D9625A]' : 'text-zinc-300'}>{(d.ltv * 100).toFixed(1)}%</span>
+                  <span className={d.maxLeverage != null && d.ltv > d.maxLeverage ? 'text-bad' : 'text-ink'}>{(d.ltv * 100).toFixed(1)}%</span>
                 </div>
               </div>
             </div>
           </div>
           
-          <div className="bg-[#13161E] border border-zinc-800 rounded-lg p-6">
+          <div className="bg-surface border border-line rounded-lg p-6">
             <div className="flex items-baseline justify-between border-b border-line pb-2 mb-3">
               <h4 className="text-xs uppercase tracking-widest text-ink-dim">Your rating</h4>
               {corporateDossier?.rating && (
@@ -185,7 +187,7 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
 
   const renderApplicationWizard = () => {
     return (
-      <div className="w-full bg-[#13161E] border border-zinc-800 rounded-lg p-6 animate-slide-in min-h-[500px]">
+      <div className="w-full bg-surface border border-line rounded-lg p-6 animate-slide-in min-h-[500px]">
         {/* WIZARD HEADER */}
         <div className="border-b border-line pb-4 mb-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
           <h3 className="font-serif text-xl text-ink">Credit Application</h3>
@@ -202,7 +204,7 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
         {/* STEP 1 */}
         {wizardStep === 1 && (
           <div className="animate-fade-in space-y-6">
-            <div className="text-xs uppercase tracking-widest text-zinc-400 mb-1">Select Capital Type</div>
+            <div className="text-xs uppercase tracking-widest text-ink-dim mb-1">Select Capital Type</div>
             {corporateDossier?.metrics?.maxBorrow != null && (
               <p className="mb-4 text-sm text-ink-dim">
                 This company can borrow up to <span className="font-mono text-ink">{money(corporateDossier.metrics.maxBorrow)}</span> now, across all facilities.
@@ -210,37 +212,37 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
             )}
             <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
               
-              <div className="bg-[#1B1F29] border border-zinc-800 p-6 rounded hover:border-[#4B6382] transition-colors cursor-pointer" onClick={() => handleFacilitySelect('revolver', suggestedAmount(2000000))}>
+              <div className="bg-raised border border-line p-6 rounded hover:border-info transition-colors cursor-pointer" onClick={() => handleFacilitySelect('revolver', suggestedAmount(2000000))}>
                 <div className="flex items-center gap-3 mb-4">
-                  <Activity className="text-[#4B6382]" size={20} />
-                  <span className="font-bold text-sm text-[#ECEAE4]">Revolving Credit Facility</span>
+                  <Activity className="text-info" size={20} />
+                  <span className="font-bold text-sm text-ink">Revolving Credit Facility</span>
                 </div>
                 <div className="space-y-2 mb-6">
-                  <div className="flex justify-between text-xs font-mono"><span className="text-zinc-500">Rate:</span><span className="text-zinc-300">Base + 3.50%</span></div>
+                  <div className="flex justify-between text-xs font-mono"><span className="text-ink-dim">Rate:</span><span className="text-ink">Base + 3.50%</span></div>
                 </div>
-                <button className="w-full py-2 bg-[#4B6382]/10 text-[#4B6382] border border-[#4B6382] rounded text-xs font-mono">SELECT</button>
+                <button className="w-full py-2 bg-info/10 text-info border border-info rounded text-xs font-mono">SELECT</button>
               </div>
 
-              <div className="bg-[#1B1F29] border border-zinc-800 p-6 rounded hover:border-[#E8B84B] transition-colors cursor-pointer" onClick={() => handleFacilitySelect('term', suggestedAmount(5000000))}>
+              <div className="bg-raised border border-line p-6 rounded hover:border-accent transition-colors cursor-pointer" onClick={() => handleFacilitySelect('term', suggestedAmount(5000000))}>
                 <div className="flex items-center gap-3 mb-4">
-                  <Building2 className="text-[#E8B84B]" size={20} />
-                  <span className="font-bold text-sm text-[#ECEAE4]">Term Loan (CapEx)</span>
+                  <Building2 className="text-accent" size={20} />
+                  <span className="font-bold text-sm text-ink">Term Loan (CapEx)</span>
                 </div>
                 <div className="space-y-2 mb-6">
-                  <div className="flex justify-between text-xs font-mono"><span className="text-zinc-500">Rate:</span><span className="text-zinc-300">Fixed 7.25%</span></div>
+                  <div className="flex justify-between text-xs font-mono"><span className="text-ink-dim">Rate:</span><span className="text-ink">Fixed 7.25%</span></div>
                 </div>
-                <button className="w-full py-2 bg-[#E8B84B]/10 text-[#E8B84B] border border-[#E8B84B] rounded text-xs font-mono">SELECT</button>
+                <button className="w-full py-2 bg-accent/10 text-accent border border-accent rounded text-xs font-mono">SELECT</button>
               </div>
 
-              <div className="bg-[#1B1F29] border border-zinc-800 p-6 rounded hover:border-[#4FB286] transition-colors cursor-pointer" onClick={() => handleFacilitySelect('trade', suggestedAmount(1000000))}>
+              <div className="bg-raised border border-line p-6 rounded hover:border-good transition-colors cursor-pointer" onClick={() => handleFacilitySelect('trade', suggestedAmount(1000000))}>
                 <div className="flex items-center gap-3 mb-4">
-                  <Wallet className="text-[#4FB286]" size={20} />
-                  <span className="font-bold text-sm text-[#ECEAE4]">Trade Finance</span>
+                  <Wallet className="text-good" size={20} />
+                  <span className="font-bold text-sm text-ink">Trade Finance</span>
                 </div>
                 <div className="space-y-2 mb-6">
-                  <div className="flex justify-between text-xs font-mono"><span className="text-zinc-500">Rate:</span><span className="text-zinc-300">Base + 2.00%</span></div>
+                  <div className="flex justify-between text-xs font-mono"><span className="text-ink-dim">Rate:</span><span className="text-ink">Base + 2.00%</span></div>
                 </div>
-                <button className="w-full py-2 bg-[#4FB286]/10 text-[#4FB286] border border-[#4FB286] rounded text-xs font-mono">SELECT</button>
+                <button className="w-full py-2 bg-good/10 text-good border border-good rounded text-xs font-mono">SELECT</button>
               </div>
 
             </div>
@@ -250,23 +252,26 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
         {/* STEP 2 */}
         {wizardStep === 2 && (
           <div className="animate-fade-in space-y-8">
-            <div className="bg-[#1B1F29] border border-zinc-800 rounded p-6">
-              <h4 className=" text-xs uppercase tracking-widest text-zinc-400 mb-6 border-b border-zinc-800 pb-2">Desired Terms</h4>
+            <div className="bg-raised border border-line rounded p-6">
+              <h4 className=" text-xs uppercase tracking-widest text-ink-dim mb-6 border-b border-line pb-2">Desired Terms</h4>
               
               <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-6">
                 <div>
-                  <label className="block text-[10px] font-mono text-zinc-500 mb-2">AMOUNT ($)</label>
+                  <label htmlFor="loan-amount" className="block text-[10px] font-mono text-ink-dim mb-2">AMOUNT ($)</label>
                   <input 
+                    id="loan-amount"
                     type="text" 
-                    className="w-full bg-[#0B0D12] border border-zinc-700 rounded px-3 py-2 text-sm text-zinc-100 font-mono outline-none focus:border-[#E8B84B]"
+                    inputMode="numeric" 
+                    className="w-full bg-bg border border-line-strong rounded px-3 py-2 text-sm text-ink font-mono outline-none focus:border-accent"
                     value={loanAmount}
                     onChange={(e) => setLoanAmount(Number(e.target.value.replace(/,/g, '')))}
                   />
                 </div>
                 <div>
-                  <label className="block text-[10px] font-mono text-zinc-500 mb-2">TENOR (MONTHS)</label>
+                  <label htmlFor="loan-tenor" className="block text-[10px] font-mono text-ink-dim mb-2">TENOR (MONTHS)</label>
                   <select 
-                    className="w-full bg-[#0B0D12] border border-zinc-700 rounded px-3 py-2 text-sm text-zinc-100 font-mono outline-none focus:border-[#E8B84B]"
+                    id="loan-tenor"
+                    className="w-full bg-bg border border-line-strong rounded px-3 py-2 text-sm text-ink font-mono outline-none focus:border-accent"
                     value={loanTenor}
                     onChange={(e) => setLoanTenor(Number(e.target.value))}
                   >
@@ -278,9 +283,10 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[10px] font-mono text-zinc-500 mb-2">PURPOSE</label>
+                  <label htmlFor="loan-purpose" className="block text-[10px] font-mono text-ink-dim mb-2">PURPOSE</label>
                   <select 
-                    className="w-full bg-[#0B0D12] border border-zinc-700 rounded px-3 py-2 text-sm text-zinc-100 font-mono outline-none focus:border-[#E8B84B]"
+                    id="loan-purpose"
+                    className="w-full bg-bg border border-line-strong rounded px-3 py-2 text-sm text-ink font-mono outline-none focus:border-accent"
                     value={loanPurpose}
                     onChange={(e) => setLoanPurpose(e.target.value)}
                   >
@@ -293,9 +299,10 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
               </div>
 
               <div className="mb-6">
-                <label className="block text-[10px] font-mono text-zinc-500 mb-2">AMORTIZATION SCHEDULE</label>
+                <label htmlFor="loan-amortization" className="block text-[10px] font-mono text-ink-dim mb-2">AMORTIZATION SCHEDULE</label>
                 <select 
-                  className="w-full bg-[#0B0D12] border border-zinc-700 rounded px-3 py-2 text-sm text-zinc-100 font-mono outline-none focus:border-[#E8B84B]"
+                  id="loan-amortization"
+                  className="w-full bg-bg border border-line-strong rounded px-3 py-2 text-sm text-ink font-mono outline-none focus:border-accent"
                   value={amortizationType}
                   onChange={(e) => setAmortizationType(e.target.value)}
                 >
@@ -316,8 +323,8 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
             </div>
 
             <div className="flex justify-between">
-              <button onClick={() => setWizardStep(1)} className="px-6 py-2 bg-[#1B1F29] border border-zinc-700 text-zinc-300 font-mono text-xs rounded hover:bg-zinc-800">BACK</button>
-              <button onClick={handleRequestQuote} className="px-6 py-2 bg-[#E8B84B] text-black font-bold font-mono text-xs rounded hover:bg-[#D5AE55]">GET THE BANK'S DECISION</button>
+              <button onClick={() => setWizardStep(1)} className="btn-secondary px-6 py-2 text-xs">Back</button>
+              <button onClick={handleRequestQuote} className="btn-primary px-6 py-2 text-xs">Get the bank's decision</button>
             </div>
           </div>
         )}
@@ -452,15 +459,15 @@ export default function BankPortal({ bank, company, playerCash, personalDossier,
       />
 
         {/* Liquidity Pool Gauge */}
-        <div className="bg-[#13161E] border border-zinc-800 p-3 rounded flex items-center gap-4 mb-6" title={`National Liquidity Pool: $${((institutionData?.availableLiquidity || 0)/1000000000).toFixed(2)}B remaining. High demand increases rates.`}>
-          <div className="text-[10px] font-mono text-zinc-500 whitespace-nowrap">LIQUIDITY POOL</div>
-          <div className="flex-1 h-2 bg-zinc-800 rounded-full overflow-hidden">
+        <div className="bg-surface border border-line p-3 rounded flex items-center gap-4 mb-6" title={`National Liquidity Pool: $${((institutionData?.availableLiquidity || 0)/1000000000).toFixed(2)}B remaining. High demand increases rates.`}>
+          <div className="text-[10px] font-mono text-ink-dim whitespace-nowrap">LIQUIDITY POOL</div>
+          <div className="flex-1 h-2 bg-overlay rounded-full overflow-hidden">
             <div 
-              className={`h-full ${((institutionData?.availableLiquidity || 0)/(institutionData?.totalAssets || 1)) < 0.3 ? 'bg-[#D9625A]' : 'bg-[#4FB286]'}`}
+              className={`h-full ${((institutionData?.availableLiquidity || 0)/(institutionData?.totalAssets || 1)) < 0.3 ? 'bg-bad' : 'bg-good'}`}
               style={{ width: `${((institutionData?.availableLiquidity || 0)/(institutionData?.totalAssets || 1)) * 100}%` }}
             />
           </div>
-          <div className="text-[10px] font-mono font-bold text-zinc-300">{(((institutionData?.availableLiquidity || 0)/(institutionData?.totalAssets || 1)) * 100).toFixed(1)}% AVAILABLE</div>
+          <div className="text-[10px] font-mono font-bold text-ink">{(((institutionData?.availableLiquidity || 0)/(institutionData?.totalAssets || 1)) * 100).toFixed(1)}% AVAILABLE</div>
         </div>
       <div className="flex-1 overflow-y-auto pb-10">
         {activeTab === 'portfolio' && renderPortfolioSnapshot()}
