@@ -260,7 +260,11 @@ export const politicsApi = {
   /** The Floor: one read model for the redesigned politics screens. See backend desk.service.ts. */
   getDesk: (): Promise<import('@/app/drennia/politics/_floor/types').Desk> => api.get('/politics/desk').then(res => res.data),
   chooseSituation: (id: string, option: number) => api.post(`/politics/desk/situations/${id}/choose`, { option }).then(res => res.data),
-  rally: (segment: string) => api.post('/politics/desk/rally', { segment }).then(res => res.data),
+  /** Rally planner: districts, messages and sizes (loaded when the planner opens). */
+  rallyOptions: () => api.get('/politics/desk/rally/options').then(res => res.data),
+  /** What a rally would do (read-only). */
+  rallyPreview: (req: { districtId: string; segment: string; message: string; size: string }) => api.get('/politics/desk/rally/preview', { params: req }).then(res => res.data),
+  rally: (req: { districtId: string; segment: string; message: string; size: string }) => api.post('/politics/desk/rally', req).then(res => res.data),
   runAd: () => api.post('/politics/desk/ad').then(res => res.data),
   fundraise: () => api.post('/politics/desk/fundraise').then(res => res.data),
   offerPact: (billId: string, toPartyId: string, askedVote: 'yea' | 'nay', cash: number) =>
@@ -298,7 +302,6 @@ export const politicsApi = {
   getConstituencies: (stateId?: string) => api.get(`/politics/constituencies${stateId ? `?stateId=${stateId}` : ''}`).then(res => res.data),
   setDoctrine: (id: string, doctrine_id: string, tenet_id: string | null, platform: any) => api.patch(`/politics/parties/${id}/doctrine`, { doctrine_id, tenet_id, platform }).then(res => res.data),
   setTenet: (id: string, tenet_id: string | null) => api.patch(`/politics/parties/${id}/tenet`, { tenet_id }).then(res => res.data),
-  queueCampaignAction: (data: any, stateId?: string) => api.post('/politics/campaign/actions', { ...data, stateId }).then(res => res.data),
   getPolls: (stateId?: string) => api.get(`/politics/polls${stateId ? `?stateId=${stateId}` : ''}`).then(res => res.data),
   getCouncil: (stateId?: string) => api.get(`/politics/council${stateId ? `?stateId=${stateId}` : ''}`).then(res => res.data),
   getLedger: (limit: number = 10, stateId?: string, global?: boolean) => api.get(`/politics/ledger?limit=${limit}${stateId ? `&stateId=${stateId}` : ''}${global ? '&global=true' : ''}`).then(res => res.data),

@@ -41,7 +41,14 @@ NPC competitors v1 is completely finished and validated. They use pooled sell on
 
 ### Architectural Rules (DO NOT BREAK):
 - "NPCs are strictly inventory-aware: The Ghost Car bug was fixed via a hard Math.min(demand, inventory_in_stock) clamp in settleForCompany."
-- "NPC pricing is strictly capped at 2.5 * manufacturing_cost_per_unit under Rule B2 (Sold Out) to prevent infinite hyperinflation loops."
+- "NPC pricing is strictly capped at NPC_MAX_PRICE_TO_COST (1.6) * manufacturing_cost_per_unit under Rule B2 (Sold Out) to prevent infinite hyperinflation loops. The cap is a hard ceiling (a price above it comes down). NPCs sell out every month, so this number sets their margin: 2.5 gave ~50% net margins, 1.6 gives ~10-23% (Nov 2026 rebalance)."
+
+### NPC cost parity (Nov 2026) — DO NOT BREAK
+- NPCs pay what a player in their seat would pay. Their factory comes from the NPC_FACTORY_TYPE_ID row of manufacturing_factory_types (lease, capacity, worker requirement; auto_condition_recovery on), never from literals. They employ that many workers. NPC plants stay ownership_type 'owned' (see Business rules); their monthly rent is that type's base_lease_cost_per_month ($120k), not the player lease menu (FACTORY_LEASE_OPTIONS, $160k x state multiplier).
+- Every company_staff role an NPC gets (seeds, spawnNpc) must be a STAFF_ROLES id, or it is paid nothing (seed 0004 used 'factory_worker' etc. and NPCs paid $0 wages). tests/npc-brain.test.ts checks it.
+- NPC production follows the players' labour and factory-condition rules. Only the parts check is skipped: NPCs pay for parts inside their cost per car.
+- NPCs sell only in their own nation: B7 expansion picks markets through expansionMarkets (own country only). Each nation's tick counts a market's buyers separately, so a foreign allocation sells into buyers that are counted again by that market's own nation.
+- A new NPC generation plans from its predecessor's sales (facelift_source_model_id) until it has its own.
 - "NPC Brain reactivity (Rule B1) uses explicit prevPrevArc market share comparisons to accurately gauge share drops without state-bleed."
 
 ## Phase 4 Complete
@@ -167,6 +174,15 @@ Phase 4 (Self-Analytics, Market Structure, and Paid Research) is completely fini
 - Nation chart colours are fixed per nation (NATION_COLOR in _floor/worldKit.tsx, validated for colour-blind separation). A new nation needs a colour there; colour follows the nation, never its rank.
 - Admin accounts (users.role='admin') see the one-line reason of a 500 error (app.ts). Players never do, and no one sees stack traces in production.
 
+## Rallies and the ground game — Operational Rules (DO NOT BREAK)
+- Design and modelled numbers: docs/POLITICS_FLOOR.md ("Rallies and the ground game"). Numbers and words in constants/rally.ts; pure rules in services/rally.rules.ts with tests in tests/rally.test.ts; database work in services/rally.service.ts and services/ground.store.ts (they must NOT import politics.service).
+- The ground game (pol_ground_game: party x district x voter group) is ORGANISATION, not opinion. It reaches results ONLY as campaign effort for that party's candidates in that district. Support stays the one opinion number; a rally's national effect is the small echo into support. Never read ground anywhere else, and never make it a second "popularity".
+- Ground is written ONLY by holdRally (player rallies), runPartyMachines (campaign months) and fadeGroundForState (runFloorMonth). It is keyed by PARTY, never by candidate, so players and placeholders of one party share it.
+- Polls and the election use the same ground: pollParties returns effortByDistrict and projectElection merges it per district; buildEngineCandidates adds ground[party][district]. Change one, change the other (tests/rally.test.ts checks poll = election).
+- Every party gets the same machine (machineRallyPlan / machineRallyEffect, MACHINE_RALLIES_PER_MONTH). Do not bring back per-party computer campaign spending (runNpcCampaignBrain is retired).
+- The old national rally and POST /politics/campaign/actions are retired. Rallies go through POST /politics/desk/rally; previews are read-only (GET /politics/desk/rally/preview).
+- Screens show multipliers from the server (mults / campaignMult). Never write 1.5x or 1.25x into UI text.
+
 ## Your race (candidacy) and the politics shell — Operational Rules (DO NOT BREAK)
 - Design: docs/POLITICS_FLOOR.md ("Your race"). Pure rules in services/candidacy.rules.ts with tests in tests/candidacy.test.ts; database work in services/candidacy.service.ts (it must NOT import politics.service).
 - Owner decision: features that exist but are not available yet stay VISIBLE and locked (LockedBtn in _floor/kit.tsx). Clicking says why and when they open. Do not hide such controls.
@@ -197,12 +213,14 @@ Phase 4 (Self-Analytics, Market Structure, and Paid Research) is completely fini
 
 ## Bank loans, nation scoping, test safety — Operational Rules (DO NOT BREAK)
 - Every bank loan is repaid: the economy tick (processEconomyMonth, step 1b) collects interest + principal from banking_active_loans and character_debt_facilities via settleMonth (services/banking.rules.ts, tests/banking.test.ts). Numbers live in constants/banking.ts. A new kind of loan must be added to that step, or it is free money.
+- The bank reads a company's assets, liabilities and equity ONLY through companyBalanceSheet (banking.rules.ts) on top of company_value (which already has debt AND bank loans owed taken off): liabilities = debt + loans owed, assets = book value + liabilities. Never compute assets as company_value + debt (that left loan cash out and took loans off equity twice). The credit dossier and takeLoan both use it.
+- The loan screens (Banks → Active debt schedule, a bank's Active debt tab) read GET /banks/loans (bank.controller getMyLoans, read-only). Months left and payments due come from projectLoan, which walks settleMonth on the server; the tick reads rows with the same loanStateFromRow. Never compute a loan schedule in the client or chart loans by array position.
 - Taking a loan validates the amount with parseLoanAmount and writes the cash AND the loan row in ONE transaction with the balance row locked. Never credit cash before the loan row exists, and never write `balance + amount` from request input (a string amount concatenates).
 - A politics write (POST/PUT/PATCH/DELETE) always happens in the player's own nation: resolve the state with requestedPolState (playerNation.ts), never straight from req.body.stateId / req.query.stateId. Reads may look at another nation. Joining a party checks party.state_id is the player's nation.
 - Look up the player's character with `status: 'active'` (a user can have deleted characters).
 - Raw SQL inserts into tables with a NOT NULL world_instance_id must include it. One failing insert inside processCountryMonth rolls back the WHOLE country's business month for every company.
 - Tests that touch a database must check DATABASE_URL is on localhost (and skip when no local database is reachable), delete only the rows they created, and restore anything shared (e.g. world_clock). Never run a test that deletes or rewrites shared tables (pol_cycles, world_clock, ...) — the old politics-p3..p5/smoke tests did and were removed.
-- A test that runs whole business months (processCountryMonth / processManufacturingArc) changes every company in the nation, so it runs on its own throwaway database: withScratchDatabase (tests/helpers/scratchDatabase.ts) creates it on the local server, builds it with runMigrationsAndSeeds and drops it afterwards; it skips without a local Postgres or CREATEDB. Load the app's db/controllers only through the helpers (lazy import), never statically in such a test file. A scenario must run inside node:test test() so a crash fails it (a top-level runTest().catch(console.error) always "passes").
+- A test that writes game rows (npc-stability, npc-reactivity-scenario, market-structure, paid-research) builds its own database with tests/helpers/throwawayDb.ts (migrations + seeds, dropped afterwards) and imports src/config/* only after pointing DATABASE_URL at it. It is a real node:test `test(...)`: never end a test file with `run().catch(console.error)`, which logs a failure and still exits 0.
 
 ## Design system (closed alpha UI) — Operational Rules (DO NOT BREAK)
 - Rulebook: docs/DESIGN_SYSTEM.md. Tokens live in frontend/public/design/tokens.css (the one source); tailwind.config.ts reads them; src/lib/design/tokens.ts is the hex mirror for inline styles. `npm run check:tokens` (CI) keeps the two in sync.
@@ -213,6 +231,7 @@ Phase 4 (Self-Analytics, Market Structure, and Paid Research) is completely fini
 - No decorative data: sparklines, trends and charts must be real numbers or absent.
 - Landing/sign-up scripts are self-hosted in frontend/public/landing/vendor; never load them from a CDN. The pages must work without WebGL (no-scene) and without their module script (failsafe.js).
 - Game screens use PageHeader + Tabs from components/ui (one h1 per page; tabs are real ARIA tabs). Do not hand-roll another header or tab bar.
+- Every game screen's content is centred in `.page-frame` (globals.css, `--page-max`), aligned with the top bar. Do not add per-screen max widths or left-aligned `max-w-*` sections; wide screens use a main column + right rail.
 - The month briefing (components/gameplay/MonthBriefing.tsx) only shows measured changes from GET /politics/desk against the player's last snapshot. Never add an estimated or invented number to it, and never poll the desk from it.
 - Before shipping UI, run tools/ui-audit (journey.js desktop + mobile, a11y.js). Keep 0 axe violations. These scripts are local-only (guard.js) and use the non-production verification bypass.
 - Password minimum is PASSWORD_MIN_LENGTH (backend/src/api/constants/auth.ts); the sign-up page and the Next register/reset pages must match it.
@@ -241,7 +260,28 @@ Phase 4 (Self-Analytics, Market Structure, and Paid Research) is completely fini
 - Company goals: constants/businessGoals.ts + services/businessGoals.rules.ts (tests/businessGoals.test.ts), facts from real rows in the manufacturing data endpoint. Goals pay nothing.
 - Drennia's rivals are listed on the DRX Bourse by seed 0007 (adds only what is missing) so Capital Partners firms have something to buy.
 
+## Nation banks — Operational Rules (DO NOT BREAK)
+- Every starter nation has its OWN state bank: NATION_BANKS (constants/banking.ts) + a banking_institutions row with that country_id (migration 0118). A new nation needs both; tests/nationBanks.test.ts keeps them in step.
+- A person borrows from their motherland's bank; a company from the bank of its country_id. Never pick a bank from the client, and never fall back to Drennia's bank for another nation (LEGACY_BANK_ID is only a label for old rows).
+- What a bank can still lend comes ONLY from bankLending (banking.rules.ts) over bank.service principalOwedTo, which counts company AND personal loans, active AND defaulted. The liquidity check, the squeeze premium and the screens all read it.
+- Screens get bank numbers (base rate, money left to lend, facility rates and terms, personal loan terms, squeeze threshold/premium) ONLY from bankView (GET /banks, GET /banks/institution/...). Never write a rate, term, threshold or bank name into UI text.
+- Personal loans: quote (POST /banks/loan/personal/quote) and take both go through assessPersonalLoan → decidePersonalLoan (credit.rules.ts), so a quote is what take charges. The personal dossier's personalLoanLock is that same rule at PERSONAL_LOAN_MIN; the screen locks the card with it.
+- Loan results show on the page (role=status); no alert() popups in bank screens.
+
+## Credit ratings (bank lending) — Operational Rules (DO NOT BREAK)
+- ONE rating rule: services/credit.rules.ts (rateCompany, ratePersonal, decideCompanyLoan), numbers in constants/credit.ts, tests in tests/credit.test.ts. Inputs come only from real rows via services/credit.service.ts (loadCompanyCredit: companyBalanceSheet + owed loans + active facilities + the last CREDIT_HISTORY_MONTHS arc reports; loadPersonalCredit). Never add an invented input (rescue floors, "% of assets" income, fixed character/margin/industry scores, net worth × factor collateral).
+- The dossier screens, POST /banks/loan/:companyId/quote and takeLoan all call the same assessCompanyLoan (bank.controller), so a quote's rate and payment are what take charges. The loan is priced on the rating WITH the new loan. takePersonalLoan rates live with ratePersonal, never from the last saved character_credit_ratings row (those rows are history only).
+- Lending limits: debts after the loan ≤ MAX_POST_LOAN_LEVERAGE of assets; once a company has CREDIT_MIN_HISTORY_MONTHS closed months, average profit must cover debt payments (new loan included) MIN_DEBT_COVER_FOR_NEW_LOAN times. A company with fewer months is capped at NO_TRACK_RECORD_SCORE_CAP. Screens read these numbers from the dossier's metrics (maxLeverage, minHistoryMonths, maxBorrow); never write them into UI text.
+
 ## Share prices (DRX fair value) — Operational Rules (DO NOT BREAK)
 - ONE fair value per listed share: fairValuePerShare (services/shareValuation.rules.ts) = book value + EXCESS_PROFIT_YEARS x (yearly profit − SHARE_HURDLE_RATE_YEARLY x book), floored at FAIR_VALUE_BOOK_FLOOR x book. Profit is averaged over FAIR_VALUE_PROFIT_MONTHS of real earnings bars (profitsFromBars skips eps-0 opening bars). Numbers in constants/shareValuation.ts, tests in tests/shareValuation.test.ts.
-- The monthly bar, the market maker's quotes (Step F), the NPC treasury's orders (Step H) and the order-book ladder all centre on marketMakerAnchor(lastClose, fairValue). Never price an NPC order off last close or book value alone: a discounted order bought every month sets each close lower with nothing pulling it back.
+- The monthly bar, the market maker's quotes (Step F) and the NPC treasury's orders (Step H) all centre on marketMakerAnchor(lastClose, fairValue). Never price an NPC order off last close or book value alone: a discounted order bought every month sets each close lower with nothing pulling it back.
 - A listed company with no price bar gets its opening bar AT fair value in the month tick. Never skip unpriced listed companies (seed-0007 rivals sat at the order book's old $10 fallback forever).
+
+## DRX Bourse (order book, market maker) — Operational Rules (DO NOT BREAK)
+- GET /exchange/:companyId/book (shareMarket.service getOrderBook) is READ-ONLY: it never places orders, moves cash or touches company_shares (tests/exchange.test.ts checks it). An empty side is an empty list; the screen shows it.
+- The DRX specialist (system_npc market maker) quotes ONLY in processExchangeMonth Step F, inside the world-tick transaction. Ladder numbers in constants/exchange.ts (MM_LADDER); quotes come from marketMakerQuotes (services/exchange.rules.ts). Never quote from a request.
+- Nobody sells shares they don't hold, the specialist included (placeOrder). An order never creates shares. A share is held (company_shares.shares) or locked in an open sell order (quantity - filled_quantity); for NPC companies held + locked = SHARES_PER_COMPANY (1,000,000). Player IPOs issue new shares on purpose (clearAndList), so this fixed total is for NPC companies only.
+- The circuit-breaker limit is CIRCUIT_BREAKER_LIMIT (constants/exchange.ts), applied by tripsCircuitBreaker in placeOrder (players only; no limit before a company's first close). The exchange screen reads it from frontend/src/lib/exchangeRules.ts, which tests/exchangeRules.test.ts keeps equal to the server's; never write the percentage or a 0.8/1.2 band into UI text.
+- A circuit-breaker refusal is saved (share_orders status 'cancelled', rejected_circuit_breaker true, no escrow): placeOrder's transaction RETURNS the refusal and placeOrder throws it after commit (tests/exchangeCircuitBreaker.test.ts). Never throw inside a transaction after writing a row you mean to keep.
+- The admin backfill (POST /exchange/admin/backfill-npc-shares → backfillNpcOwnerShares) sets the NPC owner to npcOwnerTargetShares: total − held by others − locked in ALL open sells, one company per transaction with its rows locked. Never compute an owner holding as total − others alone.

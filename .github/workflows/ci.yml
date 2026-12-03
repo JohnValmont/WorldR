@@ -14,8 +14,9 @@ env:
   NEXT_TELEMETRY_DISABLED: '1'
   # Dummy values so modules that validate env on import can load in tests.
   # The backend job runs a Postgres service with exactly this user, password and
-  # database. Most required tests never connect to it; npc-stability and
-  # npc-reactivity-scenario create (and drop) their own throwaway databases on it.
+  # database. Most required tests never connect to it; npc-stability,
+  # npc-reactivity-scenario, market-structure and paid-research create (and drop)
+  # their own throwaway databases on it.
   DATABASE_URL: postgres://ci:ci@127.0.0.1:5432/ci_unused
   JWT_ACCESS_SECRET: ci_access_secret_ci_access_secret_0001
   JWT_REFRESH_SECRET: ci_refresh_secret_ci_refresh_secret_001
@@ -31,7 +32,7 @@ jobs:
         image: postgres:16
         env:
           # Matches DATABASE_URL above. The image makes this user a superuser,
-          # which the scratch-database tests need (CREATE DATABASE).
+          # which the throwaway-database tests need (CREATE DATABASE).
           POSTGRES_USER: ci
           POSTGRES_PASSWORD: ci
           POSTGRES_DB: ci_unused
@@ -54,10 +55,10 @@ jobs:
       - name: Required tests (must pass)
         working-directory: backend
         # Add a file here once it is repaired — see the "all tests" job below for
-        # the full picture. npc-stability and npc-reactivity-scenario build a
-        # throwaway database on the Postgres service above
-        # (tests/helpers/scratchDatabase.ts). If that service is down they SKIP
-        # instead of failing, so check this job's log shows them as passed.
+        # the full picture. npc-stability, npc-reactivity-scenario, market-structure
+        # and paid-research build a throwaway database on the Postgres service above
+        # (tests/helpers/throwawayDb.ts). If that service is down they SKIP instead
+        # of failing, so check this job's log shows them as passed.
         run: >
           npx tsx --test
           tests/marketing.test.ts
@@ -71,6 +72,7 @@ jobs:
           tests/npc-market-recovery.test.ts
           tests/statecraft.test.ts
           tests/floor.test.ts
+          tests/rally.test.ts
           tests/worldStage.test.ts
           tests/nationSim.test.ts
           tests/diplomacy.test.ts
@@ -80,13 +82,18 @@ jobs:
           tests/coalition.test.ts
           tests/worldClock.test.ts
           tests/banking.test.ts
+          tests/credit.test.ts
+          tests/nationBanks.test.ts
           tests/electionEngine.behaviour.test.ts
           tests/nationMarkets.test.ts
           tests/signup.test.ts
           tests/chat.test.ts
           tests/firstSteps.test.ts
           tests/businessGoals.test.ts
+          tests/exchange.test.ts
           tests/shareValuation.test.ts
+          tests/exchangeRules.test.ts
+          tests/exchangeCircuitBreaker.test.ts
 
   backend-all-tests:
     name: Backend — all tests (informational, allowed to fail)

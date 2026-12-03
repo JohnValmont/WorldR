@@ -20,7 +20,7 @@ export interface FirstStepSpec {
 export const FIRST_STEPS: FirstStepSpec[] = [
   { key: 'decision', title: 'Make your first decision', why: 'Each month brings situations only you can settle. They move your money, standing and voter support.', go: null, cta: 'See this month' },
   { key: 'party',    title: 'Join a party or found one', why: 'A party gives you a seat in Parliament today and a district to fight at the next election.', go: 'party', cta: 'Choose a party' },
-  { key: 'rally',    title: 'Campaign once', why: 'A rally or an advert raises your party’s support with voters. Support is what elections count.', go: 'voters', cta: 'Go to Voters' },
+  { key: 'rally',    title: 'Campaign once', why: 'Hold a rally in a district (Win voters, on the Desk): it builds your party’s ground game there and lifts its support. An advert lifts support everywhere.', go: 'desk', cta: 'Plan a rally' },
   { key: 'vote',     title: 'Vote on a bill', why: 'Every seat votes. Your vote can tip a law that changes taxes, jobs and car prices.', go: 'chamber:floor', cta: 'Open the Chamber' },
   { key: 'room',     title: 'Say hello in your nation’s room', why: 'The other players in your nation are your rivals and your coalition partners. Deals start with a message.', go: 'corridors', cta: 'Open Corridors' },
   { key: 'company',  title: 'Found a company (optional)', why: 'Run a car maker in your own nation’s market, and feel the laws you pass in your sales.', go: '/drennia/business', cta: 'Start a business' },

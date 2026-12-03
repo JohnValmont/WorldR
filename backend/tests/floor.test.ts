@@ -6,15 +6,16 @@ import { describe, it } from 'node:test';
 import * as assert from 'node:assert';
 import {
   adGain, cardEligible, dealHand, DealContext, driftSupport, fundraiseTake, lawSupportDeltas, leadershipDecision,
-  outcomeChances, pactDecision, pickOutcome, rallyGain, renderText, sumShocks, supportEffort, supportTarget, tallyBill,
+  outcomeChances, pactDecision, pickOutcome, renderText, sumShocks, supportEffort, supportTarget, tallyBill,
 } from '../src/api/services/floor.rules';
 import { apportionSeats } from '../src/api/services/electionEngine';
+import { rallyResult } from '../src/api/services/rally.rules';
 import { projectElection } from '../src/api/services/statecraft.service';
 import { SITUATIONS } from '../src/api/constants/situations';
 import { DRENNIA, DEFAULT_LAWS, NPC_MACHINE_EFFORT } from '../src/api/constants/nations';
 import { Platform, SEGMENTS } from '../src/api/constants/politics';
 import {
-  HAND_SIZE, LAW_SUPPORT_CAP, LEADERSHIP_MIN_CLOUT, PACT_MAX_OWED_TO_ONE_PARTY, RALLY_GAIN, SHOCK_TOTAL_CAP, SUPPORT_REVERT_RATE,
+  HAND_SIZE, LAW_SUPPORT_CAP, LEADERSHIP_MIN_CLOUT, PACT_MAX_OWED_TO_ONE_PARTY, SHOCK_TOTAL_CAP, SUPPORT_REVERT_RATE,
 } from '../src/api/constants/floor';
 
 const PLATFORMS: Record<string, Platform> = {
@@ -47,11 +48,12 @@ describe('Support', () => {
     const afterOne = driftSupport(80, target);
     assert.ok(Math.abs((80 - afterOne) / 30 - SUPPORT_REVERT_RATE) < 1e-9, 'one month closes REVERT_RATE of the gap');
   });
-  it('a steady rally habit settles at a bounded lead (gain / revert rate), it does not snowball', () => {
+  it('a steady campaigning habit settles at a bounded lead (gain / revert rate), it does not snowball', () => {
+    const GAIN = 2.5; // support added every month (rallies' echo, ads, laws...)
     let s = 50;
-    for (let m = 0; m < 200; m++) s = driftSupport(s + RALLY_GAIN, 50);
+    for (let m = 0; m < 200; m++) s = driftSupport(s + GAIN, 50);
     const lead = s - 50;
-    const expected = RALLY_GAIN / SUPPORT_REVERT_RATE;
+    const expected = GAIN / SUPPORT_REVERT_RATE;
     assert.ok(lead > expected * 0.8 && lead < expected * 1.05, `lead ${lead} vs ${expected}`);
   });
   it('more support means more votes, with diminishing returns', () => {
@@ -70,16 +72,7 @@ describe('Support', () => {
 });
 
 describe('Desk actions', () => {
-  it('repeat rallies in the same group are worth less each time', () => {
-    const first = rallyGain(50, 0, 'governing');
-    const second = rallyGain(50, 1, 'governing');
-    const third = rallyGain(50, 2, 'governing');
-    assert.ok(second / first < 0.75 && third / second < 0.75);
-  });
-  it('charisma and the campaign season both make rallies stronger', () => {
-    assert.ok(rallyGain(100, 0, 'governing') / rallyGain(0, 0, 'governing') > 1.5);
-    assert.ok(rallyGain(50, 0, 'campaign') / rallyGain(50, 0, 'governing') > 1.3);
-  });
+  // Rallies (one district, one group, one message): tests/rally.test.ts.
   it('ads and fundraisers also tire', () => {
     assert.ok(adGain(1) < adGain(0));
     assert.ok(fundraiseTake(50, 50, 2, 0.5) < fundraiseTake(50, 50, 0, 0.5));
@@ -418,7 +411,11 @@ describe('Character creation: backgrounds are different but worth the same', asy
   });
 
   it('rallies in your home group go further, and convictions find the closest party', () => {
-    assert.ok(Math.abs(rallyGain(50, 0, 'governing', true) / rallyGain(50, 0, 'governing') - HOME_GROUP_RALLY_MULT) < 1e-9);
+    const rallyIn = (homeGroup: boolean) => rallyResult({
+      size: 'rally', segment: 'industrial_workers', message: 'labour', platform: PLATFORMS.labour, charisma: 50, phase: 'governing',
+      districtRepeats: 0, groupRepeats: 0, homeDistrict: false, homeGroup,
+    }, { key: 'good', weight: 1, mult: 1 }).local.industrial_workers;
+    assert.ok(Math.abs(rallyIn(true) / rallyIn(false) - HOME_GROUP_RALLY_MULT) < 1e-3);
     const left = { taxation: 25, labour: 90, investment: 70, trade: 45, stability: 50 };
     assert.ok(convictionFit(left, PLATFORMS.labour)! > convictionFit(left, PLATFORMS.progress)!);
     assert.strictEqual(convictionFit(null, PLATFORMS.labour), null);
