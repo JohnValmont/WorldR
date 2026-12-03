@@ -5,7 +5,7 @@
  */
 import { AXES, Platform, SEGMENTS } from '../constants/politics';
 import {
-  SUPPORT_BASE, SUPPORT_EFFORT_PER_POINT, SUPPORT_FIT_RANGE, SUPPORT_MAX, SUPPORT_MIN, SUPPORT_REVERT_RATE,
+  CHARISMA_MULT_MAX, CHARISMA_MULT_MIN, SUPPORT_BASE, SUPPORT_EFFORT_PER_POINT, SUPPORT_FIT_RANGE, SUPPORT_MAX, SUPPORT_MIN, SUPPORT_REVERT_RATE,
 } from '../constants/floor';
 import { computeFit } from './electionEngine';
 
@@ -38,4 +38,9 @@ export function clampSupport(score: number): number {
 /** Support -> campaign effort for the election engine. */
 export function supportEffort(score: number): number {
   return SUPPORT_EFFORT_PER_POINT * clamp(score, SUPPORT_MIN, SUPPORT_MAX);
+}
+
+/** Charisma 0 -> CHARISMA_MULT_MIN, 100 -> CHARISMA_MULT_MAX on rallies and fundraisers. */
+export function charismaMult(charisma: number): number {
+  return CHARISMA_MULT_MIN + (CHARISMA_MULT_MAX - CHARISMA_MULT_MIN) * clamp(Number(charisma) || 0, 0, 100) / 100;
 }

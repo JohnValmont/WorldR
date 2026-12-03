@@ -174,6 +174,15 @@ Phase 4 (Self-Analytics, Market Structure, and Paid Research) is completely fini
 - Nation chart colours are fixed per nation (NATION_COLOR in _floor/worldKit.tsx, validated for colour-blind separation). A new nation needs a colour there; colour follows the nation, never its rank.
 - Admin accounts (users.role='admin') see the one-line reason of a 500 error (app.ts). Players never do, and no one sees stack traces in production.
 
+## Rallies and the ground game — Operational Rules (DO NOT BREAK)
+- Design and modelled numbers: docs/POLITICS_FLOOR.md ("Rallies and the ground game"). Numbers and words in constants/rally.ts; pure rules in services/rally.rules.ts with tests in tests/rally.test.ts; database work in services/rally.service.ts and services/ground.store.ts (they must NOT import politics.service).
+- The ground game (pol_ground_game: party x district x voter group) is ORGANISATION, not opinion. It reaches results ONLY as campaign effort for that party's candidates in that district. Support stays the one opinion number; a rally's national effect is the small echo into support. Never read ground anywhere else, and never make it a second "popularity".
+- Ground is written ONLY by holdRally (player rallies), runPartyMachines (campaign months) and fadeGroundForState (runFloorMonth). It is keyed by PARTY, never by candidate, so players and placeholders of one party share it.
+- Polls and the election use the same ground: pollParties returns effortByDistrict and projectElection merges it per district; buildEngineCandidates adds ground[party][district]. Change one, change the other (tests/rally.test.ts checks poll = election).
+- Every party gets the same machine (machineRallyPlan / machineRallyEffect, MACHINE_RALLIES_PER_MONTH). Do not bring back per-party computer campaign spending (runNpcCampaignBrain is retired).
+- The old national rally and POST /politics/campaign/actions are retired. Rallies go through POST /politics/desk/rally; previews are read-only (GET /politics/desk/rally/preview).
+- Screens show multipliers from the server (mults / campaignMult). Never write 1.5x or 1.25x into UI text.
+
 ## Your race (candidacy) and the politics shell — Operational Rules (DO NOT BREAK)
 - Design: docs/POLITICS_FLOOR.md ("Your race"). Pure rules in services/candidacy.rules.ts with tests in tests/candidacy.test.ts; database work in services/candidacy.service.ts (it must NOT import politics.service).
 - Owner decision: features that exist but are not available yet stay VISIBLE and locked (LockedBtn in _floor/kit.tsx). Clicking says why and when they open. Do not hide such controls.

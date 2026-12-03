@@ -179,6 +179,38 @@ the inbox, and contested leadership challenges are described in `docs/WORLD_STAG
 - **Elections are done only once seats exist** (electionEngine.electionStep). A cycle with results but no seats is counted again; this unstuck nations that sat in "forming a government" forever.
 - Files: services/candidacy.rules.ts (pure: standWindow, seatLine, rankDistricts, draftDistrict, placesUnfiledMembers, draftNotice), services/candidacy.service.ts (raceFor, standInDistrict, draftUnfiledMembers, placeNewMember), constants/candidacy.ts, migration 0109 (pol_candidates.drafted), tests/candidacy.test.ts and tests/electionRecovery.test.ts; frontend _floor/race.tsx (RaceHero, DistrictPicker, StandControl) and LockedBtn in _floor/kit.tsx.
 
+## Rallies and the ground game (added 2026-12-03)
+
+**Why it changed.** The old rally was one button per voter group: 2 energy, +1.3 support with that group in every district at once. There was no choice of place, no message, no risk. And computer placeholders ran a separate campaign rule that gave them about 81 campaign effort each in the last campaign while player candidates had 0, so computer candidates out-campaigned players in every district.
+
+**What a player does now** (Desk → "Plan a rally", a four-step planner):
+1. **Where.** Pick a district. Each one shows your party's projected share, seats, how close the next seat is (and how close you are to losing one), its voter mix and the ground you already have there. Your own district comes first.
+2. **Who.** Pick the voter group the rally is aimed at.
+3. **What.** Pick a message: one of the five policy axes, worded from your party's platform ("Workers first", "Lower taxes" ...). Each group's reaction (love it ... hate it) comes from how close the party's position is to that group's ideal on the axis. The target group gets the full effect; other groups in the crowd get a smaller share, and a disliked message costs you with them.
+4. **How big.** Town hall (1 energy, free, safe), Rally (2 energy, $5,000, can flop) or Big rally (3 energy, $15,000; can be a triumph, can flop, and 1 in 20 is a gaffe that costs ground and Trust).
+
+Before you commit, "What to expect" shows the server's projection of that district: share and seats before and after the expected result. Repeat rallies in the same district or to the same group in a month are worth less.
+
+**What it moves.**
+- **Ground game** (`pol_ground_game`, party × district × voter group). This is organisation on the ground, not opinion. It is added to campaign effort for that party's candidates **in that district only**, the same way in the real election, the polls and the map. It fades by a quarter every month (between -20 and 80), so a held seat needs upkeep.
+- **A small echo** into national support with the target group (8% of the local effect, smaller for repeats). Support stays the one opinion number.
+- A gaffe lowers your Trust (credibility).
+
+**Party machines.** Every party, computer-run or not, gets the same machine during the campaign months: 3 standard rallies a month, one each in its 3 closest districts (smallest gap to gaining or losing a seat), aimed at the group and message that fit best. This replaces the old computer campaign spending (which drained computer parties' treasuries and only helped placeholders). Players add on top of their party's machine.
+
+**Modelled on real Drennia data (6 campaign months, before any player plays):**
+- One standard rally in its best district: +0.9 to +1.8 points of that district's vote; +0.08 to +0.14 points nationally (the old rally was +0.11 nationally, spread thin).
+- Machines alone move seats by at most 1 per party.
+- One active player: about +1.6 points nationally (old rule +2.1), concentrated where seats are close. Three players: about +3.2 points and +2 seats. Farming one district wins about 1 seat, then stops paying.
+
+**Also fixed on the way.** Polls spread a candidate's campaign actions across every district while the election only counted them in the candidate's own district; polls now count them where the election does. The first-steps "Hold a rally" pointed at the Voters tab, which has no rally button; it now opens the Desk.
+
+**Removed.** The national per-group rally (floor.service `rally`, `rallyGain`, `RALLY_*` in floor.ts), computer campaign spending (`runNpcCampaignBrain`, `POL_NPC_MAX_SPEND_FRAC`, `POL_NPC_TRAILING_SHARE`) and the old `POST /politics/campaign/actions` route (no screen used it).
+
+**Files.** constants/rally.ts (every number and word), services/rally.rules.ts (pure: messages, rally result, outcomes, seat gaps, fade, machine plan), services/rally.service.ts (holdRally, previewRally, rallyOptions; must not import politics.service), services/ground.store.ts (groundByParty, addGround, fadeGroundForState), migration 0118_ground_game.sql, tests/rally.test.ts; routes GET /politics/desk/rally/options, GET /politics/desk/rally/preview, POST /politics/desk/rally; frontend _floor/RallyPlanner.tsx.
+
+**Limits.** Total campaign effort is lower than the old (bugged) computer level, so turnout is slightly lower. Seat results are lumpy in small districts. The numbers are modelled on Drennia only and have not met real players.
+
 ## Where the code is
 
 | What | File |

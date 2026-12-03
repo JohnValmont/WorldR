@@ -222,7 +222,7 @@ export interface Desk extends Omit<Capitol, 'bills' | 'me'> {
     };
     hand: HandCard[];
     actions: {
-      rally: { ap: number; gain: Record<string, number>; homeGroup?: string | null };
+      rally: { ap: number; maxAp: number; homeGroup?: string | null; heldThisMonth: number; campaign: boolean; campaignMult: number };
       ad: { ap: number; cost: number; paidBy: 'party' | 'you'; gain: number };
       fundraise: { ap: number; low: number; high: number };
     } | null;
@@ -366,4 +366,49 @@ export interface Race {
   drafted: boolean;
   myDistrictId: string | null;
   districts: RaceDistrict[];
+}
+
+// ── Rallies (rally.service): planner options, preview, result ──
+export type RallySizeKey = 'town_hall' | 'rally' | 'big_rally';
+export type RallyOutcomeKey = 'triumph' | 'good' | 'flop' | 'gaffe';
+export interface RallyDistrict {
+  id: string; name: string; region: string | null; seats: number;
+  /** Your party's projected share there (0-1) and seats. */
+  share: number; projectedSeats: number;
+  /** Points of the district vote to win one more seat / you can lose before one goes (null = you hold none). */
+  gain: number; hold: number | null;
+  /** Share of the district's voters in each group (0-1). */
+  groups: Record<string, number>;
+  /** Your party's ground game there per group. */
+  ground: Record<string, number>;
+  ralliedThisMonth: number;
+}
+export interface RallyOptions {
+  phase: string; campaign: boolean; fadeRate: number;
+  mults: { campaign: number; homeDistrict: number; homeGroup: number };
+  homeGroup: string | null; myDistrictId: string | null; paidBy: 'party' | 'you';
+  sizes: { key: RallySizeKey; label: string; ap: number; funds: number; outcomes: { key: RallyOutcomeKey; chance: number }[] }[];
+  messages: { axis: string; topic: string; slogan: string; reactions: Record<string, number> }[];
+  districts: RallyDistrict[];
+}
+export interface RallyPreview {
+  size: { key: RallySizeKey; ap: number; funds: number; paidBy: 'party' | 'you' };
+  outcomes: { key: RallyOutcomeKey; chance: number; mult: number; credibility: number }[];
+  slogan: string;
+  reactions: Record<string, number>;
+  expected: { local: Record<string, number>; echo: number; credibility: number };
+  bonuses: { campaign: boolean; homeDistrict: boolean; homeGroup: boolean; districtRepeats: number; groupRepeats: number };
+  district: {
+    id: string; name: string; seats: number;
+    shareBefore: number; shareAfter: number; seatsBefore: number; seatsAfter: number;
+    gain: number; hold: number | null; groundNow: Record<string, number>;
+  };
+  fadeRate: number;
+  mults: { campaign: number; homeDistrict: number; homeGroup: number };
+}
+export interface RallyRequest { districtId: string; segment: string; message: string; size: RallySizeKey }
+export interface RallyResult {
+  outcome: RallyOutcomeKey; text: string; slogan: string; tone: 'good' | 'mixed' | 'bad';
+  district: { id: string; name: string }; segment: string; size: RallySizeKey;
+  local: Record<string, number>; echo: number; credibility: number;
 }

@@ -17,7 +17,6 @@ import {
   transferLeadership,
   updatePlatform,
   declareCandidacy,
-  queueCampaignAction,
   getPolls,
   getCouncil,
   getLedger,
@@ -61,8 +60,9 @@ import { getDesk } from '../services/desk.service';
 import { currentPolStateCode, requestedPolState, withPlayerNation } from '../services/playerNation';
 import { chronicle } from '../services/administration.service';
 import {
-  callFavour, challengeLeadership, voteInContest, chooseSituation, fundraise, issueDecree, offerPact, offerHandshake, respondHandshake, withdrawHandshake, playerPolitics, PlayerPolitics, rally, respondPact, runAd,
+  callFavour, challengeLeadership, voteInContest, chooseSituation, fundraise, issueDecree, offerPact, offerHandshake, respondHandshake, withdrawHandshake, playerPolitics, PlayerPolitics, respondPact, runAd,
 } from '../services/floor.service';
+import { holdRally, parseRallyRequest, previewRally, rallyOptions } from '../services/rally.service';
 import { getGovernment, getLawsInForce } from '../services/statecraft.service';
 import type { GovernmentInfo } from '../services/statecraft.service';
 import { getCapitol } from '../services/capitol.service';
@@ -142,7 +142,12 @@ router.post('/desk/situations/:id/choose', floorAction((c, req) => {
   if (!Number.isInteger(option) || option < 0) throw new AppError('option must be a whole number', 400, 'BAD_REQUEST');
   return chooseSituation(c.trx, c.stateId, c.me, asId(req.params.id, 'situation'), option, c.arc);
 }));
-router.post('/desk/rally', floorAction((c, req) => rally(c.trx, c.stateId, c.me, String(req.body?.segment ?? ''), c.phase, c.arc)));
+// Rallies (docs/POLITICS_FLOOR.md, "Rallies and the ground game"): one district,
+// one voter group, one message, one size. The planner loads options and a
+// preview first; both are read-only.
+router.get('/desk/rally/options', floorAction(c => rallyOptions(c.trx, c.stateId, c.me, c.phase, c.arc)));
+router.get('/desk/rally/preview', floorAction((c, req) => previewRally(c.trx, c.stateId, c.me, parseRallyRequest(req.query), c.phase, c.arc)));
+router.post('/desk/rally', floorAction((c, req) => holdRally(c.trx, c.stateId, c.me, parseRallyRequest(req.body), c.phase, c.arc)));
 router.post('/desk/ad', floorAction(c => runAd(c.trx, c.stateId, c.me, c.arc)));
 router.post('/desk/fundraise', floorAction(c => fundraise(c.trx, c.stateId, c.me, c.arc)));
 router.post('/pacts', floorAction((c, req) => offerPact(c.trx, c.stateId, c.me, {
@@ -312,7 +317,7 @@ router.post('/candidacy', authMiddleware, declareCandidacy);
 
 // Campaigning is ALWAYS open (GDD $3), except while an election is actively
 // resolving (polling/formation) — matching the candidacy guard above.
-router.post('/campaign/actions', authMiddleware, blockPhases('polling', 'formation'), queueCampaignAction);
+// POST /campaign/actions retired (Dec 2026): district campaigning is a rally (POST /desk/rally).
 router.get('/polls', authMiddleware, getPolls);
 
 // Phase 4
