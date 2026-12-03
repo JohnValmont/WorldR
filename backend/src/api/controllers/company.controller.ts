@@ -224,7 +224,9 @@ export class CompanyController {
           characterFinances = newFinances;
         }
 
-        const filingFee = Number(structure.filing_fee) || 5000;
+        // Charge exactly the fee the registry lists (seed 0001). A hidden fallback
+        // once charged $5,000 for every structure while the screen showed $500.
+        const filingFee = Math.max(0, Number(structure.filing_fee) || 0);
         const totalCost = Number(starting_capital) + filingFee;
 
         if (Number(characterFinances.cash_in_hand) < totalCost) {

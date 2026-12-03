@@ -21,7 +21,6 @@ import { addNotification } from '../../../lib/notifications';
 import WorldTimeControl from '../../../components/gameplay/WorldTimeControl';
 import NotificationBell from '../../../components/gameplay/NotificationBell';
 import FirstDayModal, { FIRST_DAY_MODAL_KEY } from '../../../components/gameplay/FirstDayModal';
-import ThreeMillionBonusModal, { THREE_MILLION_BONUS_MODAL_KEY } from '../../../components/gameplay/ThreeMillionBonusModal';
 import GuideModal from '../../../components/gameplay/GuideModal';
 import { Card, Button, StatChip, EmptyState, StatusDot, PageShell } from '../../../components/ui';
 import { politicsApi, agencyApi } from '../../../lib/api';
@@ -154,7 +153,6 @@ export default function ChroniclePage() {
   const [netWorthSeries, setNetWorthSeries] = useState<{ month: string; value: number }[]>([]);
   const [netWorth, setNetWorth] = useState(0);
   const [showFirstDay, setShowFirstDay] = useState(false);
-  const [showThreeMillionBonus, setShowThreeMillionBonus] = useState(false);
   const [showGuideModal, setShowGuideModal] = useState(false);
   const [leaderboards, setLeaderboards] = useState<any>(null);
   const [leaderboardTab, setLeaderboardTab] = useState<'wealth' | 'marketCap'>('wealth');
@@ -202,7 +200,6 @@ export default function ChroniclePage() {
   useEffect(() => {
     if (typeof window === 'undefined') return;
     if (localStorage.getItem(FIRST_DAY_MODAL_KEY) !== 'true') setShowFirstDay(true);
-    if (localStorage.getItem(THREE_MILLION_BONUS_MODAL_KEY) !== 'true') setShowThreeMillionBonus(true);
 
     import('../../../lib/api').then(({ characterApi, companyApi, worldApi }) => {
       worldApi.getGlobalLeaderboards().then(res => setLeaderboards(res)).catch(e => console.error(e));
@@ -588,9 +585,8 @@ export default function ChroniclePage() {
   return (
     <div className="flex flex-col h-full w-full bg-[#0B0D12] text-zinc-100 overflow-hidden scanlines relative">
       {showFirstDay && (
-        <FirstDayModal characterName={characterName} citizenFile={citizenFile} onDismiss={() => setShowFirstDay(false)} />
+        <FirstDayModal characterName={characterName} citizenFile={citizenFile} nationName={nationName} onDismiss={() => setShowFirstDay(false)} />
       )}
-      {showThreeMillionBonus && <ThreeMillionBonusModal onDismiss={() => setShowThreeMillionBonus(false)} />}
       {showGuideModal && <GuideModal onDismiss={() => setShowGuideModal(false)} />}
 
       {/* ── Top bar: who, your numbers, the clock ─────────────────────────── */}

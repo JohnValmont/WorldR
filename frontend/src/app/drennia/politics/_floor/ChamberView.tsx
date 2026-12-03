@@ -16,7 +16,7 @@ function Government() {
       <Card className="p-4">
         <Label>Government</Label>
         <p className="text-sm mt-1" style={{ color: T.dim }}>
-          {desk.parliament.filled > 0 ? 'Parties are negotiating. No government has formed yet.' : 'Parliament has not been elected yet. The founding election is this month.'}
+          {desk.parliament.filled > 0 ? 'Parties are negotiating. No government has formed yet.' : 'Parliament has not been elected yet. Until the founding election, the head of state’s caretaker government runs the country.'}
         </p>
         {desk.parliament.filled > 0 && <div className="mt-3"><Btn small onClick={() => go('nation:coalition')} id="cta-coalition-government">See the coalition talks</Btn></div>}
       </Card>

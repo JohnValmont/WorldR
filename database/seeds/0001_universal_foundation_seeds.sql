@@ -53,10 +53,18 @@ ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, is_playable = EXCLUDED.is_p
 
 -- 7. LEGAL STRUCTURES
 -- sole-trader / private-company / public-corporation are the playable tiers (see migration 0031)
-INSERT INTO legal_structures (id, name, status, is_available) VALUES 
-('sole-trader', 'Sole Trader', 'active', true),
-('private-company', 'Private Company', 'active', true),
-('corporation', 'Corporation', 'active', false),
-('public-corporation', 'Public Corporation', 'active', true),
-('holding-company', 'Holding Company', 'active', false)
-ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, is_available = EXCLUDED.is_available;
+-- Fees, permissions and descriptions live HERE, not only in migration 0031: on a fresh
+-- install migrations run before seeds, so 0031's UPDATEs found no rows and every
+-- structure kept filing fee 0, no compliance cost and can_sell_equity = false
+-- (private share sales were refused for every company, live included).
+INSERT INTO legal_structures (id, name, status, is_available, filing_fee, monthly_compliance_cost, max_shareholders, can_sell_equity, can_list_publicly, min_company_value, description) VALUES
+('sole-trader', 'Sole Trader', 'active', true, 500, 50, 1, false, false, 0, 'One owner. Cheapest to run. No outside investors — all profit and risk are yours.'),
+('private-company', 'Private Company', 'active', true, 5000, 300, 10, true, false, 0, 'Up to 10 shareholders. Raise capital through private share placements.'),
+('corporation', 'Corporation', 'active', false, 0, 0, NULL, false, false, 0, NULL),
+('public-corporation', 'Public Corporation', 'active', true, 50000, 2000, NULL, true, true, 250000, 'Listed on the national exchange. Unlimited shareholders. Requires $250,000 company value to IPO.'),
+('holding-company', 'Holding Company', 'active', false, 0, 0, NULL, false, false, 0, NULL)
+ON CONFLICT (id) DO UPDATE SET name = EXCLUDED.name, is_available = EXCLUDED.is_available,
+  filing_fee = EXCLUDED.filing_fee, monthly_compliance_cost = EXCLUDED.monthly_compliance_cost,
+  max_shareholders = EXCLUDED.max_shareholders, can_sell_equity = EXCLUDED.can_sell_equity,
+  can_list_publicly = EXCLUDED.can_list_publicly, min_company_value = EXCLUDED.min_company_value,
+  description = EXCLUDED.description;

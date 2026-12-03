@@ -55,25 +55,23 @@ function FactorBar({ label, value, color }: { label: string; value: number; colo
 
 // ── Card 1: World Context ─────────────────────────────────────────────────────
 
-function Card1({ name, polState, polCouncil }: { name: string; polState: any; polCouncil: any }) {
+function Card1({ name, nation, polState }: { name: string; nation: string; polState: any }) {
   const phase    = polState?.cyclePhase || 'Governing';
-  const stateName = polState?.activeState?.name || 'Ironvale';
-  const premier  = polCouncil?.premier?.party_name || null;
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
       {/* Title */}
       <div>
         <div style={{ fontSize: 10, fontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace", textTransform: 'uppercase', letterSpacing: '0.28em', color: T.amber, marginBottom: 6 }}>
-          Drennia · January, Year 0
+          {nation} · Year 0
         </div>
         <h2 style={{ fontSize: 24, fontWeight: 700, fontFamily: "'Cinzel', Georgia, serif", color: T.ivory, margin: 0, lineHeight: 1.2 }}>
-          Welcome to Drennia,<br />{name}.
+          Welcome to {nation},<br />{name}.
         </h2>
         <p style={{ fontSize: 13, color: T.muted, marginTop: 10, lineHeight: 1.6 }}>
-          You are now a citizen of Drennia — a constitutional monarchy in the Varelia continent.
-          Ironvale's factories are running. The council is in session. The world already has
-          players, NPC operators, and institutions. Your file has just been opened.
+          You are now a citizen of {nation}. Its factories are running, its parliament is
+          forming, and the world already has other players, computer-run rivals and
+          institutions. Your file has just been opened.
         </p>
       </div>
 
@@ -83,14 +81,11 @@ function Card1({ name, polState, polCouncil }: { name: string; polState: any; po
           {/* Political phase */}
           <div style={{ flex: 1, background: T.amberDim, border: `1px solid ${T.border}`, borderRadius: 4, padding: '10px 12px' }}>
             <div style={{ fontSize: 10, fontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace", textTransform: 'uppercase', letterSpacing: '0.2em', color: T.faint, marginBottom: 4 }}>
-              {stateName} State Council
+              {nation} Parliament
             </div>
             <div style={{ fontSize: 13, color: T.ivory, fontWeight: 600 }}>
               {phase.charAt(0).toUpperCase() + phase.slice(1)} Phase
             </div>
-            {premier && (
-              <div style={{ fontSize: 10, color: T.muted, marginTop: 2 }}>Premier: {premier}</div>
-            )}
           </div>
 
           {/* Economic phase */}
@@ -106,8 +101,8 @@ function Card1({ name, polState, polCouncil }: { name: string; polState: any; po
         {/* Lore blurb */}
         <div style={{ background: T.panel, border: `1px solid ${T.border}`, borderRadius: 4, padding: '10px 14px' }}>
           <p style={{ fontSize: 11, color: T.muted, margin: 0, lineHeight: 1.7, fontStyle: 'italic' }}>
-            "Ironvale's industrial heartland runs round the clock. In Drennport, the ministries
-            record everything. The Crown watches. The people decide — eventually."
+            "The factories run round the clock and the ministries record everything.
+            The people decide — eventually."
           </p>
         </div>
       </div>
@@ -162,7 +157,7 @@ function Card2({ onGoToBusiness, onGoToPolitics }: { onGoToBusiness: () => void;
           </div>
           <div style={{ fontSize: 14, color: T.ivory, fontWeight: 600, marginBottom: 4 }}>Join the political arena</div>
           <p style={{ fontSize: 11, color: T.muted, margin: '0 0 12px', lineHeight: 1.6 }}>
-            Found or join a party. Campaign across Drennia's 20 districts. Win seats in Parliament,
+            Found or join a party. Stand in a district of your nation. Win seats in Parliament,
             form a government, and pass bills that directly change the business environment.
           </p>
           <button
@@ -199,7 +194,7 @@ function Card3({ citizenFile }: { citizenFile: any }) {
           Three things to track.
         </h2>
         <p style={{ fontSize: 13, color: T.muted, marginTop: 10, lineHeight: 1.6 }}>
-          Everything in Drennia runs on cash, factors, and time. No separate
+          Everything in the world runs on cash, factors, and time. No separate
           resources for business vs. politics — the same numbers flow everywhere.
         </p>
       </div>
@@ -253,14 +248,16 @@ function Card3({ citizenFile }: { citizenFile: any }) {
 interface FirstDayModalProps {
   characterName: string;
   citizenFile: any;
+  /** The player's own nation (from the desk); the modal never assumes Drennia. */
+  nationName: string;
   onDismiss: () => void;
 }
 
-export default function FirstDayModal({ characterName, citizenFile, onDismiss }: FirstDayModalProps) {
+export default function FirstDayModal({ characterName, citizenFile, nationName, onDismiss }: FirstDayModalProps) {
+  const nation = nationName || 'your nation';
   const router = useRouter();
   const [card, setCard]       = useState(0);
   const [polState, setPolState]     = useState<any>(null);
-  const [polCouncil, setPolCouncil] = useState<any>(null);
   const [fadeIn, setFadeIn]   = useState(false);
 
   const TOTAL_CARDS = 3;
@@ -270,13 +267,7 @@ export default function FirstDayModal({ characterName, citizenFile, onDismiss }:
     const t = setTimeout(() => setFadeIn(true), 40);
 
     // Load political context for Card 1 (non-blocking)
-    Promise.allSettled([
-      politicsApi.getState(),
-      politicsApi.getCouncil(),
-    ]).then(([stateRes, councilRes]) => {
-      if (stateRes.status === 'fulfilled') setPolState(stateRes.value);
-      if (councilRes.status === 'fulfilled') setPolCouncil(councilRes.value);
-    });
+    politicsApi.getState().then(setPolState).catch(() => {});
 
     return () => clearTimeout(t);
   }, []);
@@ -332,7 +323,7 @@ export default function FirstDayModal({ characterName, citizenFile, onDismiss }:
           borderBottom: `1px solid ${T.border}`,
         }}>
           <div style={{ fontSize: 10, fontFamily: "'JetBrains Mono', ui-monospace, Menlo, monospace", textTransform: 'uppercase', letterSpacing: '0.25em', color: T.faint }}>
-            Citizen File · Drennia
+            Citizen File · {nation}
           </div>
           <button
             onClick={dismiss}
@@ -344,7 +335,7 @@ export default function FirstDayModal({ characterName, citizenFile, onDismiss }:
 
         {/* Card body */}
         <div style={{ padding: '22px 22px 16px', flex: 1 }}>
-          {card === 0 && <Card1 name={firstName} polState={polState} polCouncil={polCouncil} />}
+          {card === 0 && <Card1 name={firstName} nation={nation} polState={polState} />}
           {card === 1 && <Card2 onGoToBusiness={goToBusiness} onGoToPolitics={goToPolitics} />}
           {card === 2 && <Card3 citizenFile={citizenFile} />}
         </div>

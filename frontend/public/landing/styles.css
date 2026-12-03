@@ -20,7 +20,8 @@
 }
 
 *{box-sizing:border-box;margin:0;padding:0}
-html{scroll-behavior:auto}
+/* clip: the oversized fixed background layers made phones lay the page out 429px wide (sideways scroll). */
+html{scroll-behavior:auto;overflow-x:clip}
 body{
   background:radial-gradient(120% 90% at 50% -10%,#0b0f16 0%,var(--bg) 42%,#040508 100%);
   color:var(--ink);

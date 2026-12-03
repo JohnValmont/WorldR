@@ -9,7 +9,10 @@
 .flow-brand{display:flex;align-items:center;gap:10px}
 .flow-brand .crest{font-family:var(--disp);color:var(--amber);font-size:18px;filter:drop-shadow(0 0 8px rgba(205,140,30,.5))}
 .flow-brand b{font-family:var(--disp);font-weight:700;letter-spacing:.24em;font-size:14px}
-.flow-brand small{font-family:var(--mono);font-size:9px;letter-spacing:.24em;color:var(--ink-dim);margin-left:6px}
+.flow-brand small{font-family:var(--mono);font-size:10px;letter-spacing:.24em;color:var(--ink-dim);margin-left:6px}
+/* Phones: the tag ran into "Return to world" with no gap. */
+.flow-topbar{gap:12px}
+@media (max-width:480px){.flow-brand small{display:none}}
 .flow-quit{font-family:var(--mono);font-size:10px;letter-spacing:.18em;color:var(--ink-dim);text-transform:uppercase;transition:color .5s}
 .flow-quit:hover{color:var(--amber-2)}
 

@@ -350,7 +350,7 @@ router.post('/bills/:id/bribe', authMiddleware, blockPhases('polling', 'formatio
     const char = await db('characters').where({ user_id: userId, status: 'active' }).first();
     if (!char) return next(new AppError('No character found', 404, 'NOT_FOUND'));
     const clock = await db('world_clock').first();
-    const currentArc = clock.pol_current_year * 12 + clock.pol_current_month;
+    const currentArc = clock.pol_current_year * 12 + (clock.pol_current_month - 1);
     const result = await db.transaction(trx =>
       bribeVote(trx, char.id, req.params.id, targetCharId, voteForced, currentArc)
     );
