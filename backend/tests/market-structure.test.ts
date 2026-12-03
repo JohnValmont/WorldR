@@ -1,7 +1,8 @@
 /**
  * Market structure (Phase 4): the aggregated per-market view a player sees
  * must add up the sales of every maker, call a sold-out market underserved,
- * and never reveal a competitor's name, id, model or individual share.
+ * and never reveal a competitor's ids, car models or per-model figures. Company
+ * names and their market share are public by owner decision (the pie chart).
  *
  * SAFETY: runs on its own throwaway database (tests/helpers/scratchDatabase.ts)
  * on a LOCAL Postgres; skipped when none is reachable. It used to clone and
@@ -157,9 +158,10 @@ test('Market structure aggregates every maker and exposes no competitor detail',
       // Saturation signal: 500 units / 500 units sold out = 1.0 > 0.4 -> Underserved
       assert.strictEqual(segment.saturationSignal, 'Underserved', 'Saturation signal correctly determined');
 
-      // Security/Anonymization checks
+      // Privacy checks. Owner decision (Dec 2026): company names and their market share ARE public
+      // (segment.companies feeds the market-share pie chart). Everything below stays hidden:
+      // company/model ids, model names and every per-model figure.
       const stringified = JSON.stringify(segment);
-      assert.ok(!stringified.includes('Competitor Motors'), 'Competitor company name must not be exposed');
       assert.ok(!stringified.includes('Competitor Car'), 'Competitor model name must not be exposed');
       assert.ok(!stringified.includes(company2Id), 'Competitor company ID must not be exposed');
       assert.ok(!stringified.includes(model2), 'Competitor model ID must not be exposed');
