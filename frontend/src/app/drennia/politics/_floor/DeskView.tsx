@@ -3,8 +3,9 @@
 import React, { useState } from 'react';
 import { politicsApi } from '@/lib/api';
 import { formatPolArc } from '@/lib/calendar';
-import type { HandCard } from './types';
-import { Btn, Card, Chip, EffectChips, Label, Meter, PartyDot, T, money, pct, signed, useFloor, leaderTitle } from './kit';
+import type { HandCard, RallyResult } from './types';
+import { Btn, Card, Chip, EffectChips, Label, LockedBtn, Meter, PartyDot, T, money, pct, signed, useFloor, leaderTitle } from './kit';
+import { RallyPlanner } from './RallyPlanner';
 import { BillCard } from './bills';
 import { coalitionNeedsMe } from './CoalitionView';
 import { RaceHero } from './race';
@@ -68,16 +69,17 @@ function QuickActions() {
   const { desk, act, busy } = useFloor();
   const a = desk.desk.actions;
   const me = desk.me!;
-  const [last, setLast] = useState<string | null>(null);
+  const [planning, setPlanning] = useState(false);
+  const [last, setLast] = useState<RallyResult | null>(null);
   if (!a || !me.party) return null;
   const ap = me.ap.current;
   const support = desk.desk.support[me.party.id] ?? {};
   const target = desk.desk.supportTargets[me.party.id] ?? {};
   return (
     <Card className="p-4">
-      <div className="flex items-baseline justify-between">
+      <div className="flex items-baseline justify-between gap-3">
         <Label>Win voters</Label>
-        <span className="text-[11px]" style={{ color: T.faint }}>Support fades back toward your party's natural level each month</span>
+        <span className="text-[11px] text-right" style={{ color: T.faint }}>Support nationwide · it fades back toward your party's natural level each month</span>
       </div>
       <div className="mt-3 space-y-2">
         {desk.desk.segments.map(s => (
@@ -90,15 +92,22 @@ function QuickActions() {
               <Meter value={support[s.key] ?? 0} color={me.party!.color} marker={target[s.key]} />
             </div>
             <div className="w-9 text-right font-mono text-sm" style={{ color: T.text }}>{Math.round(support[s.key] ?? 0)}</div>
-            <Btn small disabled={busy || ap < a.rally.ap} id={`rally-${s.key}`}
-              title={`Hold a rally: +${a.rally.gain[s.key]} support with ${s.label}`}
-              onClick={() => act(() => politicsApi.rally(s.key), r => { const t = `Rally held: ${s.short} ${signed(r.gain, 1)}`; setLast(t); return t; })}>
-              Rally +{a.rally.gain[s.key]}
-            </Btn>
           </div>
         ))}
       </div>
-      <div className="mt-4 pt-3 flex flex-wrap items-center gap-2" style={{ borderTop: `1px solid ${T.line}` }}>
+      <div className="mt-4 pt-3 flex flex-wrap items-center gap-3" style={{ borderTop: `1px solid ${T.line}` }}>
+        {ap < a.rally.ap
+          ? <LockedBtn kind="primary" id="act-rally" reason={`A rally needs at least ${a.rally.ap} energy; you have ${ap}. Each month adds more.`}>Plan a rally</LockedBtn>
+          : <Btn kind="primary" id="act-rally" disabled={busy} onClick={() => setPlanning(true)}>Plan a rally</Btn>}
+        <span className="text-[11px] flex-1 min-w-[12rem]" style={{ color: T.faint }}>
+          Pick a district, who to speak to and what to say. Builds your ground game there{a.rally.campaign ? ` (campaign on: ${a.rally.campaignMult}×)` : ''}.
+          {a.rally.heldThisMonth > 0 ? ` ${a.rally.heldThisMonth} held this month.` : ''}
+        </span>
+      </div>
+      {last && (
+        <p className="text-sm mt-2 pl-3" style={{ color: T.text, borderLeft: `2px solid ${TONE[last.tone]}` }}>{last.text}</p>
+      )}
+      <div className="mt-3 pt-3 flex flex-wrap items-center gap-2" style={{ borderTop: `1px solid ${T.line}` }}>
         <Btn small disabled={busy || ap < a.fundraise.ap} id="act-fundraise"
           onClick={() => act(() => politicsApi.fundraise(), r => `Fundraiser (${r.mood} night): ${money(r.take)} for the party.`)}>
           Fundraiser · {money(a.fundraise.low)}–{money(a.fundraise.high)}
@@ -108,9 +117,9 @@ function QuickActions() {
           onClick={() => act(() => politicsApi.runAd(), r => `Ads are running: every group ${signed(r.gain, 1)}.`)}>
           Ad campaign +{a.ad.gain} all · {money(a.ad.cost)} {a.ad.paidBy === 'you' ? 'of yours' : 'party funds'}
         </Btn>
-        <span className="text-[11px] ml-auto" style={{ color: T.faint }}>Rally {a.rally.ap} · fundraiser {a.fundraise.ap} · ads {a.ad.ap} energy</span>
+        <span className="text-[11px] ml-auto" style={{ color: T.faint }}>Rally {a.rally.ap}–{a.rally.maxAp} · fundraiser {a.fundraise.ap} · ads {a.ad.ap} energy</span>
       </div>
-      {last && <div className="sr-only" aria-live="polite">{last}</div>}
+      {planning && <RallyPlanner onClose={() => setPlanning(false)} onHeld={r => setLast(r)} />}
     </Card>
   );
 }

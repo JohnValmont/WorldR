@@ -12,7 +12,7 @@ import { db } from '../../config/database';
 import { PARTY_FOUNDING_COST, SEGMENTS } from '../constants/politics';
 import {
   AD_AP, AD_COST, FUNDRAISE_AP, LEADERSHIP_AP, LEADERSHIP_MIN_CLOUT, LEADERSHIP_MIN_TENURE_MONTHS, PACT_AP, PACT_CASH_PER_POINT, PACT_MAX_CASH,
-  PARTY_SWITCH_COOLDOWN_MONTHS, RALLY_AP, SEGMENT_SHORT, SegmentKey,
+  PARTY_SWITCH_COOLDOWN_MONTHS, SEGMENT_SHORT, SegmentKey,
 } from '../constants/floor';
 import { SITUATION_BY_KEY } from '../constants/situations';
 import { localisePlaces, nationRules } from '../constants/nations';
@@ -23,12 +23,13 @@ import {
 } from './floor.service';
 import { noticesFor } from './notices.service';
 import { raceFor } from './candidacy.service';
+import { RALLY_CAMPAIGN_MULT, RALLY_SIZES } from '../constants/rally';
 import { careerOf } from './agency.service';
 import { ladderFor } from './worldStage.rules';
 import { CareerRung } from '../constants/worldStage';
 import { headOfGovernmentTitle } from '../constants/nations';
 import {
-  adGain, fundraiseTake, leadershipDecision, outcomeChances, rallyGain, renderText, SEGMENT_KEYS, supportTarget,
+  adGain, fundraiseTake, leadershipDecision, outcomeChances, renderText, SEGMENT_KEYS, supportTarget,
 } from './floor.rules';
 import { getSupportMap } from './support.store';
 import { getGovernment, getLawsInForce, parsePlatform } from './statecraft.service';
@@ -37,6 +38,9 @@ import { firstSteps } from './firstSteps.rules';
 import { coalitionView } from './coalition.service';
 import { DECREE_AP, DECREES } from '../constants/decrees';
 import { SHOCK_MONTHS } from '../constants/floor';
+
+/** The cheapest rally (a town hall): the least energy a rally can take. */
+const RALLY_MIN_AP = Math.min(...RALLY_SIZES.map(s => s.ap));
 
 const num = (v: any, d = 0) => { const n = Number(v); return Number.isFinite(n) ? n : d; };
 
@@ -104,7 +108,7 @@ export async function getDesk(userId: string | null, stateCodeOrId?: string) {
   const rules = {
     passMargin: nation.passMargin,
     partyFoundingCost: PARTY_FOUNDING_COST,
-    rallyAp: RALLY_AP, adAp: AD_AP, adCost: AD_COST, fundraiseAp: FUNDRAISE_AP,
+    rallyAp: RALLY_MIN_AP, adAp: AD_AP, adCost: AD_COST, fundraiseAp: FUNDRAISE_AP,
     pactAp: PACT_AP, pactMaxCash: PACT_MAX_CASH, pactCashPerPoint: PACT_CASH_PER_POINT / nation.donationMult,
     leadershipAp: LEADERSHIP_AP, leadershipMinClout: LEADERSHIP_MIN_CLOUT, switchCooldownMonths: PARTY_SWITCH_COOLDOWN_MONTHS,
   };
@@ -221,10 +225,14 @@ export async function getDesk(userId: string | null, stateCodeOrId?: string) {
     const charisma = num(character.charisma);
     const fr = countOf('fundraise');
     desk.actions = {
+      // The rally planner loads its districts and preview on demand (rally.service).
       rally: {
-        ap: RALLY_AP,
-        gain: Object.fromEntries(SEGMENT_KEYS.map(k => [k, Number(rallyGain(charisma, countOf('rally', k), cap.calendar.phase, homeGroupOf(character.background) === k).toFixed(1))])),
+        ap: RALLY_MIN_AP,
+        maxAp: Math.max(...RALLY_SIZES.map(s => s.ap)),
         homeGroup: homeGroupOf(character.background),
+        heldThisMonth: countOf('rally'),
+        campaign: cap.calendar.phase === 'campaign',
+        campaignMult: RALLY_CAMPAIGN_MULT,
       },
       ad: { ap: AD_AP, cost: AD_COST, paidBy: me.isLeader ? 'party' : 'you', gain: Number(adGain(countOf('ad')).toFixed(1)) },
       fundraise: { ap: FUNDRAISE_AP, low: Math.round(fundraiseTake(avg, charisma, fr, 0) * nation.fundraiseMult / 100) * 100, high: Math.round(fundraiseTake(avg, charisma, fr, 1) * nation.fundraiseMult / 100) * 100 },

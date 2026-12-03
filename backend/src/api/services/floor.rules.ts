@@ -5,21 +5,19 @@
  * returns plain values, so the rules are unit-tested in tests/floor.test.ts
  * and reused unchanged by the monthly tick, the player actions and the screens.
  */
-import { HOME_GROUP_RALLY_MULT } from '../constants/characterCreation';
 import { AP_BANK_CAP, AP_MONTHLY_GRANT, Platform, SEGMENTS } from '../constants/politics';
 import { NationalStat } from '../constants/macroEconomy';
 import {
-  AD_GAIN, AD_REPEAT_DECAY, CHARISMA_MULT_MAX, CHARISMA_MULT_MIN, FUNDRAISE_BASE, FUNDRAISE_REPEAT_DECAY,
+  AD_GAIN, AD_REPEAT_DECAY, FUNDRAISE_BASE, FUNDRAISE_REPEAT_DECAY,
   FUNDRAISE_ROLL_MAX, FUNDRAISE_ROLL_MIN, HAND_SIZE, LAW_SUPPORT_CAP, LAW_SUPPORT_SCALE, LEADERSHIP_MARGIN,
   LEADERSHIP_MIN_CLOUT, PACT_CASH_PER_POINT, PACT_FAVOUR_VALUE, PACT_GOV_LOYALTY, PACT_MAX_CASH,
-  PACT_MAX_OWED_TO_ONE_PARTY, PACT_OWED_PENALTY, PACT_TRUST_WEIGHT, RALLY_CAMPAIGN_MULT, RALLY_GAIN,
-  RALLY_REPEAT_DECAY, SegmentKey, SHOCK_TOTAL_CAP,
+  PACT_MAX_OWED_TO_ONE_PARTY, PACT_OWED_PENALTY, PACT_TRUST_WEIGHT, SegmentKey, SHOCK_TOTAL_CAP,
 } from '../constants/floor';
 import { CardOption, CardWhen, Role, SITUATIONS, SituationCard } from '../constants/situations';
-import { supportEffort, supportTarget, driftSupport, clampSupport } from './support.rules';
+import { charismaMult, supportEffort, supportTarget, driftSupport, clampSupport } from './support.rules';
 import { changeDesirability, partyVoteScore, seededUnit } from './statecraft.service';
 
-export { supportEffort, supportTarget, driftSupport, clampSupport };
+export { charismaMult, supportEffort, supportTarget, driftSupport, clampSupport };
 export const SEGMENT_KEYS = SEGMENTS.map(s => s.key) as SegmentKey[];
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
 
@@ -31,17 +29,6 @@ export function bankedAp(left: number): number {
 }
 
 // ═══════════════════════════════ SUPPORT ═══════════════════════════════
-
-export function charismaMult(charisma: number): number {
-  return CHARISMA_MULT_MIN + (CHARISMA_MULT_MAX - CHARISMA_MULT_MIN) * clamp(Number(charisma) || 0, 0, 100) / 100;
-}
-
-/** Support gained by a rally in one voter group. `repeats` = rallies already held there this month. */
-export function rallyGain(charisma: number, repeats: number, phase: string, homeGroup = false): number {
-  const campaign = phase === 'campaign' ? RALLY_CAMPAIGN_MULT : 1;
-  const home = homeGroup ? HOME_GROUP_RALLY_MULT : 1;
-  return RALLY_GAIN * charismaMult(charisma) * Math.pow(RALLY_REPEAT_DECAY, Math.max(0, repeats)) * campaign * home;
-}
 
 /** Support gained in every group by an ad campaign. */
 export function adGain(repeats: number): number {

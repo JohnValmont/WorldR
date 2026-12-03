@@ -47,12 +47,8 @@ export const SUPPORT_MAX = 100;
 export const SUPPORT_EFFORT_PER_POINT = 0.4;
 
 // ─── Desk actions (cost energy = AP) ────────────────────────────────────────
-export const RALLY_AP = 2;
-export const RALLY_GAIN = 2.5;
-/** Each repeat rally in the same group in the same month is worth this share of the last. */
-export const RALLY_REPEAT_DECAY = 0.6;
-/** Rallies count for more once the campaign has officially started. */
-export const RALLY_CAMPAIGN_MULT = 1.5;
+// Rallies: see constants/rally.ts (a rally is held in one district and builds the
+// party's ground game there; a small national echo moves support).
 
 export const AD_AP = 1;
 export const AD_COST = 20_000;        // from the party's funds
