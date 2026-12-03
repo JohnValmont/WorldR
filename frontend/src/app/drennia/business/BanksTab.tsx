@@ -2,6 +2,7 @@
 import React, { useState, useEffect } from 'react';
 import BankPortal from './BankPortal';
 import LoanSchedule, { BankLoan, fetchMyLoans } from './LoanSchedule';
+import CreditFactors, { RATING_TONE } from './CreditFactors';
 import { Landmark, ArrowRight } from 'lucide-react';
 
 const T = {
@@ -430,6 +431,10 @@ function CompanyFigures({ dossier, loans, loansError }: { dossier: any; loans: B
         <Figure label="Liabilities" value={money(liabilities)} hint="Company debt plus bank loans still owed." />
         <Figure label="Book value" value={money(m.equity)} hint="Assets less liabilities." />
         {!loansError && <Figure label="Monthly repayments" value={money(monthly(loans))} />}
+        {m.avgMonthlyProfit != null
+          ? <Figure label="Average monthly profit" value={money(m.avgMonthlyProfit)} hint={`Over the last ${m.monthsOfHistory} closed month${m.monthsOfHistory === 1 ? '' : 's'}, before loan payments.`} />
+          : <Figure label="Average monthly profit" value="—" hint="Appears once the company closes its first month." />}
+        {m.maxBorrow != null && <Figure label="Most you can borrow now" value={money(m.maxBorrow)} hint={`Until debts reach ${Math.round(m.maxLeverage * 100)}% of assets. After ${m.minHistoryMonths} closed months, profit must also cover the loan payments.`} />}
       </dl>
 
       <div className="mt-5">
@@ -452,8 +457,6 @@ function CompanyFigures({ dossier, loans, loansError }: { dossier: any; loans: B
   );
 }
 
-const RATING_TONE: Record<string, string> = { AAA: 'text-good', AA: 'text-good', A: 'text-good', BBB: 'text-accent', BB: 'text-accent', B: 'text-accent' };
-
 function ProfileCard({ kicker, title, dossier, missing, children }: { kicker: string; title: string; dossier: any; missing: string; children: React.ReactNode }) {
   return (
     <section aria-label={`${kicker} credit`} className="rounded-card border border-line bg-surface p-6">
@@ -472,6 +475,11 @@ function ProfileCard({ kicker, title, dossier, missing, children }: { kicker: st
       <div className="mt-4">
         {dossier ? children : <p className="text-[14px] text-ink-dim">{missing}</p>}
       </div>
+      {dossier?.rating && (
+        <div className="mt-6 border-t border-line pt-4">
+          <CreditFactors rating={dossier.rating} />
+        </div>
+      )}
     </section>
   );
 }
@@ -536,67 +544,3 @@ const owed = (loans: BankLoan[]) => loans.reduce((s, l) => s + l.remaining, 0);
 const monthly = (loans: BankLoan[]) => loans.filter(l => l.status !== 'defaulted').reduce((s, l) => s + l.monthlyPayment, 0);
 
 // BankPortal moved to BankPortal.tsx
-
-// ─────────────────────────────────────────────────────────────────────────────
-// HELPERS
-// ─────────────────────────────────────────────────────────────────────────────
-function MetricRow({ label, value, desc, alert = false }: { label: string, value: string, desc: string, alert?: boolean }) {
-  return (
-    <div className="flex items-center justify-between py-2 border-b border-zinc-800/50 last:border-0">
-      <div>
-        <div className="text-[11px] text-zinc-300 font-medium">{label}</div>
-        <div className="text-[10px] text-zinc-500">{desc}</div>
-      </div>
-      <div className={`text-[12px] font-mono font-bold ${alert ? 'text-[#D9625A]' : 'text-[#ECEAE4]'}`}>
-        {value}
-      </div>
-    </div>
-  );
-}
-
-function FacilityCard({ 
-  title, rate, desc, amount, type, dossier, onApply, isSubmitting, 
-  reqRating, reqCharacter, reqCapacity, isDistressedOnly, accentColor
-}: any) {
-  
-  let disabledReason = null;
-  
-  if (!dossier) disabledReason = "Loading...";
-  else if (reqRating && !reqRating.includes(dossier.ratingTier)) disabledReason = "Rating Too Low";
-  else if (reqCharacter !== undefined && dossier.metrics.character < reqCharacter) disabledReason = "Reputation Too Low";
-  else if (reqCapacity !== undefined && dossier.metrics.capacity < reqCapacity) disabledReason = "Negative Cashflow";
-  else if (isDistressedOnly && (dossier.metrics.capacity >= 0 && dossier.ratingTier !== 'D' && dossier.ratingTier !== 'CCC')) disabledReason = "Not Distressed";
-
-  return (
-    <div className={`bg-[#1E1B14] border ${isDistressedOnly ? 'border-[#8F3D3D]' : 'border-[#262B36]'} p-5 rounded-lg flex flex-col hover:border-zinc-700 transition-colors`}>
-      <div className="flex justify-between items-start mb-2">
-        <div className={`text-sm font-bold ${isDistressedOnly ? 'text-[#ff8888]' : 'text-[#ECEAE4]'}`}>{title}</div>
-        <div className={`text-xs font-mono font-bold ${isDistressedOnly ? 'text-[#ff8888]' : ''}`} style={{ color: !isDistressedOnly ? accentColor : undefined }}>{rate}</div>
-      </div>
-      <div className="text-[11px] text-[#A3A4AC] mb-6 flex-1 leading-relaxed">{desc}</div>
-      
-      {disabledReason ? (
-        <button disabled className="w-full bg-[#13161E] border border-zinc-800 text-zinc-600 py-2.5 text-[10px] uppercase tracking-widest rounded cursor-not-allowed">
-          {disabledReason}
-        </button>
-      ) : (
-        <button 
-          onClick={() => onApply(type, amount)}
-          disabled={isSubmitting}
-          className={`w-full py-2.5 text-[10px] uppercase tracking-widest rounded transition-all shadow-sm
-            ${isDistressedOnly 
-              ? 'bg-[#8F3D3D]/10 border border-[#8F3D3D] text-[#ff8888] hover:bg-[#8F3D3D]/30'
-              : 'border hover:opacity-80'
-          } ${isSubmitting ? 'opacity-50 cursor-wait' : ''}`}
-          style={!isDistressedOnly ? { 
-            borderColor: accentColor, 
-            color: accentColor,
-            backgroundColor: `${accentColor}15` // 15 hex alpha for ~8% opacity
-          } : undefined}
-        >
-          {isSubmitting ? 'Processing...' : `Apply for $${(amount/1000).toFixed(0)}k`}
-        </button>
-      )}
-    </div>
-  );
-}
